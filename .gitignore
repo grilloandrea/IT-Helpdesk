@@ -1,0 +1,46 @@
+# Build output
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+build/
+
+# Visual Studio / Rider / VS Code
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# Test results
+TestResults/
+coverage*.json
+coverage*.xml
+
+# Local configuration and secrets
+appsettings.*.local.json
+*.env
+.env
+.env.*
+
+# Logs and databases
+logs/
+*.log
+*.mdf
+*.ldf
+*.sqlite
+*.sqlite3
+*.db
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# EF Core generated artifacts that should not be committed
+migrations.sql

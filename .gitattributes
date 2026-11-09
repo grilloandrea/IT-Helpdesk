@@ -1,0 +1,19 @@
+# Normalizzazione dei fine riga.
+# Il repository salva i file con LF, il checkout su Windows usa CRLF.
+* text=auto eol=crlf
+
+# File che devono restare assolutamente con LF
+*.sh   text eol=lf
+*.sql  text eol=lf
+*.http text eol=lf
+
+# File binari (nessuna conversione)
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.zip  binary
+*.pfx  binary
+*.dll  binary
