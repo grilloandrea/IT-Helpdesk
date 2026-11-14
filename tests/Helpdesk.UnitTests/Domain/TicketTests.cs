@@ -1,0 +1,69 @@
+using Helpdesk.Domain.Entities;
+using Helpdesk.Domain.Enums;
+using Helpdesk.Domain.Exceptions;
+
+namespace Helpdesk.UnitTests.Domain;
+
+public class TicketTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly Guid UserId = Guid.NewGuid();
+
+    [Fact]
+    public void Create_ShouldStartAsNew_AndSetTimestamps()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+
+        Assert.Equal(TicketStatus.New, ticket.Status);
+        Assert.Equal(TicketPriority.High, ticket.Priority);
+        Assert.Equal(UserId, ticket.CreatedByUserId);
+        Assert.Null(ticket.AssignedToUserId);
+        Assert.Equal(Now, ticket.CreatedAtUtc);
+        Assert.Equal(Now, ticket.LastActivityAtUtc);
+    }
+
+    [Fact]
+    public void AssignTo_ShouldMoveTicketToInProgress()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+        var technicianId = Guid.NewGuid();
+
+        ticket.AssignTo(technicianId, Now.AddHours(1));
+
+        Assert.Equal(technicianId, ticket.AssignedToUserId);
+        Assert.Equal(TicketStatus.InProgress, ticket.Status);
+        Assert.Equal(Now.AddHours(1), ticket.LastActivityAtUtc);
+    }
+
+    [Fact]
+    public void ChangeStatus_ToResolvedWithoutNotes_ShouldThrow()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+
+        Assert.Throws<DomainException>(() =>
+            ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1)));
+    }
+
+    [Fact]
+    public void AddComment_ShouldUpdateLastActivity()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+
+        var comment = ticket.AddComment(UserId, "Ho riprovato, stesso errore.", Now.AddMinutes(30));
+
+        Assert.Single(ticket.Comments);
+        Assert.Equal("Ho riprovato, stesso errore.", comment.Body);
+        Assert.Equal(Now.AddMinutes(30), ticket.LastActivityAtUtc);
+    }
+
+    [Fact]
+    public void ClosedTicket_CannotBeChanged()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(2));
+
+        Assert.Throws<DomainException>(() =>
+            ticket.ChangeStatus(TicketStatus.InProgress, Now.AddHours(3)));
+    }
+}
