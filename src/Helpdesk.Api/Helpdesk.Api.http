@@ -1,0 +1,129 @@
+@Helpdesk_Host = http://localhost:5253
+@AdminToken = INCOLLA_QUI_IL_TOKEN_ADMIN
+@TechToken = INCOLLA_QUI_IL_TOKEN_TECNICO
+@UserToken = INCOLLA_QUI_IL_TOKEN_UTENTE
+
+### Health check
+GET {{Helpdesk_Host}}/health
+
+### Login Admin
+POST {{Helpdesk_Host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@helpdesk.local",
+  "password": "Admin123!"
+}
+
+### Login Tecnico
+POST {{Helpdesk_Host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "tecnico@helpdesk.local",
+  "password": "Tecnico123!"
+}
+
+### Login Utente Base
+POST {{Helpdesk_Host}}/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "utente@helpdesk.local",
+  "password": "Utente123!"
+}
+
+### Profilo corrente
+GET {{Helpdesk_Host}}/api/auth/me
+Authorization: Bearer {{UserToken}}
+
+### Elenco ticket (utente)
+GET {{Helpdesk_Host}}/api/tickets
+Authorization: Bearer {{UserToken}}
+
+### Elenco coda tecnici, solo non assegnati
+GET {{Helpdesk_Host}}/api/tickets?assignedToMe=false&status=New
+Authorization: Bearer {{TechToken}}
+
+### Apri un ticket
+POST {{Helpdesk_Host}}/api/tickets
+Authorization: Bearer {{UserToken}}
+Content-Type: application/json
+
+{
+  "title": "PC molto lento dopo l'aggiornamento",
+  "description": "Da lunedì il portatile impiega diversi minuti ad avviarsi.",
+  "priority": 2
+}
+
+### Dettaglio ticket (sostituisci l'ID)
+GET {{Helpdesk_Host}}/api/tickets/00000000-0000-0000-0000-000000000000
+Authorization: Bearer {{TechToken}}
+
+### Assegna ticket a un tecnico
+PUT {{Helpdesk_Host}}/api/tickets/00000000-0000-0000-0000-000000000000/assign
+Authorization: Bearer {{AdminToken}}
+Content-Type: application/json
+
+{
+  "technicianUserId": "00000000-0000-0000-0000-000000000000"
+}
+
+### Aggiorna stato ticket (2 = WaitingForUser, 3 = Resolved, 4 = Closed)
+PUT {{Helpdesk_Host}}/api/tickets/00000000-0000-0000-0000-000000000000/status
+Authorization: Bearer {{TechToken}}
+Content-Type: application/json
+
+{
+  "status": 3,
+  "resolutionNotes": "Aggiornato il driver video e riavviato il PC."
+}
+
+### Commenta un ticket
+POST {{Helpdesk_Host}}/api/tickets/00000000-0000-0000-0000-000000000000/comments
+Authorization: Bearer {{UserToken}}
+Content-Type: application/json
+
+{
+  "body": "Grazie, ora sembra funzionare correttamente."
+}
+
+### Inventario asset
+GET {{Helpdesk_Host}}/api/assets
+Authorization: Bearer {{AdminToken}}
+
+### Soli asset disponibili
+GET {{Helpdesk_Host}}/api/assets?status=0
+Authorization: Bearer {{TechToken}}
+
+### Crea asset
+POST {{Helpdesk_Host}}/api/assets
+Authorization: Bearer {{AdminToken}}
+Content-Type: application/json
+
+{
+  "assetTag": "LAP-003",
+  "name": "HP EliteBook 840",
+  "category": 0,
+  "manufacturer": "HP",
+  "model": "EliteBook 840 G10",
+  "serialNumber": "HP-840-0003",
+  "purchaseDate": "2026-01-15"
+}
+
+### Assegna asset a un dipendente
+PUT {{Helpdesk_Host}}/api/assets/00000000-0000-0000-0000-000000000000/assign
+Authorization: Bearer {{TechToken}}
+Content-Type: application/json
+
+{
+  "userId": "00000000-0000-0000-0000-000000000000"
+}
+
+### Elenco tecnici (per assegnazioni)
+GET {{Helpdesk_Host}}/api/users?role=Tecnico
+Authorization: Bearer {{AdminToken}}
+
+### Dashboard
+GET {{Helpdesk_Host}}/api/dashboard/summary
+Authorization: Bearer {{AdminToken}}
