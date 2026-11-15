@@ -1,0 +1,241 @@
+# IT Helpdesk & Asset Ticketing System
+
+Progetto portfolio in **C# / ASP.NET Core 10 (LTS)** che implementa un helpdesk aziendale con gestione ticket, inventario hardware, autenticazione a ruoli e un Worker Service per le attività asincrone.
+
+L'obiettivo didattico è mostrare una **Clean Architecture** reale con **CQRS + MediatR**, **ASP.NET Core Identity + JWT**, **EF Core + PostgreSQL** e un **Background Service** .NET, usando solo strumenti gratuiti.
+
+---
+
+## Architettura
+
+```mermaid
+flowchart TD
+    Client[Client / Swagger / Frontend] -->|HTTP + JWT| API[Helpdesk.Api]
+    API --> APP[Helpdesk.Application]
+    API --> INF[Helpdesk.Infrastructure]
+    WORKER[Helpdesk.Worker] --> APP
+    WORKER --> INF
+    APP --> DOM[Helpdesk.Domain]
+    INF --> APP
+    INF --> DB[(PostgreSQL)]
+    WORKER -->|email riepilogo| LOG[Console / SMTP]
+
+    subgraph Clean Architecture
+        DOM
+        APP
+        INF
+        API
+        WORKER
+    end
+```
+
+Regola delle dipendenze: **Domain** non dipende da nessuno; **Application** dipende solo da Domain; **Infrastructure** implementa le interfacce di Application; **Api** e **Worker** sono composition root.
+
+```text
+IT-Helpdesk/
+├── src/
+│   ├── Helpdesk.Domain/           # Entità, enum, regole di business, eccezioni
+│   ├── Helpdesk.Application/      # CQRS (MediatR), DTO, validatori, interfacce
+│   ├── Helpdesk.Infrastructure/   # EF Core, PostgreSQL, Identity, JWT, email, seed
+│   ├── Helpdesk.Api/              # Web API, controller, middleware, Swagger
+│   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
+├── tests/
+│   └── Helpdesk.UnitTests/        # xUnit: dominio e validatori
+├── ITHelpdesk.sln
+└── README.md
+```
+
+---
+
+## Stack 100% gratuito
+
+| Componente | Scelta | Perché |
+|---|---|---|
+| Runtime | **.NET 10 LTS** | Supporto a lungo termine, gratuito, multipiattaforma |
+| Web | ASP.NET Core Web API | Incluso nell'SDK |
+| CQRS | **MediatR 12.4.1** | Versione con licenza Apache 2.0, fissata per evitare il cambio di licenza delle versioni successive |
+| Validazione | FluentValidation 11 | Open source, MIT/Apache |
+| ORM | EF Core 10 + Npgsql | Open source |
+| Database | **PostgreSQL 18** | Open source, senza limiti "Express", standard enterprise |
+| Sicurezza | ASP.NET Core Identity + JWT | Inclusi nel framework |
+| Documentazione API | Swashbuckle / Swagger UI | Open source |
+| Test | xUnit + Moq | Open source |
+| IDE | Visual Studio 2022 Community | Gratuito per uso individuale |
+
+> **Perché PostgreSQL e non SQLite/SQL Server Express?**
+> SQLite è perfetto per iniziare ma è file-based e ha concorrenza limitata. SQL Server Express è gratuito ma con limiti (10 GB) ed è Windows-centric. PostgreSQL è un database client-server completo, senza limiti artificiali, molto richiesto nel mondo del lavoro e perfetto per un portfolio.
+
+---
+
+## Prerequisiti
+
+- .NET SDK 10 (o superiore)
+- PostgreSQL 18 in esecuzione su `localhost:5432`
+- `dotnet-ef` installato: `dotnet tool install --global dotnet-ef`
+- (Opzionale) Visual Studio 2022 / VS Code
+- Nessun Docker richiesto
+
+---
+
+## Configurazione database
+
+Crea un utente applicativo dedicato e il database (da `psql` o pgAdmin):
+
+```sql
+CREATE ROLE helpdesk_app LOGIN PASSWORD 'ScegliUnaPasswordSicura!';
+CREATE DATABASE helpdesk OWNER helpdesk_app;
+```
+
+Poi salva la connection string nei **user-secrets** (non finisce su Git):
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=helpdesk;Username=helpdesk_app;Password=ScegliUnaPasswordSicura!" --project src/Helpdesk.Api
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=helpdesk;Username=helpdesk_app;Password=ScegliUnaPasswordSicura!" --project src/Helpdesk.Worker
+```
+
+In alternativa puoi modificare `appsettings.json` (sconsigliato per un repository pubblico).
+
+Per controllare la connection string salvata localmente:
+
+```powershell
+dotnet user-secrets list --project src/Helpdesk.Api
+```
+
+Le migrazioni e il seed vengono applicati **automaticamente all'avvio** di API e Worker. In alternativa:
+
+```powershell
+dotnet ef database update --project src/Helpdesk.Infrastructure
+```
+
+---
+
+## Avvio
+
+API (Swagger su <http://localhost:5253/swagger>):
+
+```powershell
+dotnet run --project src/Helpdesk.Api
+```
+
+Worker (in un secondo terminale):
+
+```powershell
+dotnet run --project src/Helpdesk.Worker
+# oppure un singolo ciclo ed esce:
+dotnet run --project src/Helpdesk.Worker -- --run-once
+```
+
+### Utenti demo (creati dal seed)
+
+| Ruolo | Email | Password |
+|---|---|---|
+| Admin | `admin@helpdesk.local` | `Admin123!` |
+| Tecnico | `tecnico@helpdesk.local` | `Tecnico123!` |
+| Utente Base | `utente@helpdesk.local` | `Utente123!` |
+
+Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket in stati diversi, inclusi un ticket vecchio che il Worker chiuderà automaticamente.
+
+---
+
+## API principali
+
+| Metodo | Endpoint | Ruoli | Descrizione |
+|---|---|---|---|
+| POST | `/api/auth/register` | Anonimo | Registra un `UtenteBase` |
+| POST | `/api/auth/login` | Anonimo | Login, restituisce JWT |
+| GET | `/api/auth/me` | Autenticato | Profilo corrente |
+| GET | `/api/tickets` | Tutti | Lista ticket (filtri: `status`, `priority`, `assignedToMe`, `search`) |
+| GET | `/api/tickets/{id}` | Tutti | Dettaglio + commenti |
+| POST | `/api/tickets` | Tutti | Apre un ticket |
+| PUT | `/api/tickets/{id}/assign` | Admin, Tecnico | Assegna a un tecnico |
+| PUT | `/api/tickets/{id}/status` | Admin, Tecnico | Cambia stato / note risoluzione |
+| POST | `/api/tickets/{id}/comments` | Proprietario, Tecnico, Admin | Aggiunge commento |
+| GET | `/api/assets` | Tutti | Inventario (UtenteBase vede solo i propri) |
+| GET | `/api/assets/{id}` | Tutti | Dettaglio asset |
+| POST | `/api/assets` | Admin | Crea asset |
+| PUT | `/api/assets/{id}/assign` | Admin, Tecnico | Assegna asset a dipendente |
+| PUT | `/api/assets/{id}/unassign` | Admin, Tecnico | Rimuove assegnazione |
+| PUT | `/api/assets/{id}/status` | Admin, Tecnico | Disponibile / In riparazione / Dismesso |
+| GET | `/api/users?role=Tecnico` | Admin, Tecnico | Elenco utenti |
+| GET | `/api/dashboard/summary` | Admin, Tecnico | KPI aggregati |
+
+Esempi pronti in `src/Helpdesk.Api/Helpdesk.Api.http`.
+
+---
+
+## Come funziona il CQRS
+
+- **Command** = scrittura (`CreateTicketCommand`, `AssignTicketCommand`, ...). Passa da MediatR, viene validato da FluentValidation e arriva a un handler che usa il dominio + `IApplicationDbContext`.
+- **Query** = lettura (`GetTicketsQuery`, `GetAssetsQuery`, ...). Usa `AsNoTracking()`, restituisce DTO e non modifica lo stato.
+- I controller non conoscono EF Core: chiamano solo `IMediator.Send(...)`.
+
+Esempio di flusso:
+
+```text
+POST /api/tickets
+  → TicketsController.Create(CreateTicketCommand)
+    → ValidationBehavior (FluentValidation)
+      → CreateTicketCommandHandler
+        → Ticket.Create(...)            (regole di dominio)
+        → IApplicationDbContext.SaveChangesAsync()
+```
+
+---
+
+## Worker Service
+
+`DailyMaintenanceWorker` gira in background e ogni `Worker:CheckIntervalMinutes`:
+
+1. **Chiude automaticamente** i ticket non chiusi con `LastActivityAtUtc` più vecchio di `Worker:InactiveTicketDays` (default 30).
+2. **Invia il riepilogo giornaliero** una volta al giorno dopo `Worker:SummaryHourUtc` (default 0 per la demo), con KPI ticket/asset e i 5 ticket aperti più vecchi.
+
+L'invio email è astratto da `IEmailService`. L'implementazione demo (`ConsoleEmailService`) scrive l'email nei log: nessun account SMTP richiesto. Per usare un provider reale basta creare un `SmtpEmailService` e registrarlo al posto di quello console.
+
+Configurazione in `src/Helpdesk.Worker/appsettings.json`.
+
+---
+
+## Test
+
+```powershell
+dotnet test
+```
+
+Copertura attuale: regole di dominio (`Ticket`, `Asset`) e validatori FluentValidation.
+
+---
+
+## Migrazioni EF Core
+
+```powershell
+# Nuova migrazione
+dotnet ef migrations add NomeMigrazione --project src/Helpdesk.Infrastructure --output-dir Persistence/Migrations
+
+# Applica al database
+dotnet ef database update --project src/Helpdesk.Infrastructure
+
+# Script SQL (utile per il deploy)
+dotnet ef migrations script --project src/Helpdesk.Infrastructure --output migrations.sql
+```
+
+---
+
+## Scelte di sicurezza
+
+- Password hashata da ASP.NET Core Identity (PBKDF2), mai salvata in chiaro.
+- JWT HS256 con issuer/audience/scadenza validati; chiave configurabile (in produzione usare user-secrets o variabili d'ambiente).
+- Autorizzazione per ruolo con `[Authorize(Roles = ...)]`.
+- Un `UtenteBase` vede solo i propri ticket e i propri asset; un Tecnico vede la coda; un Admin vede tutto.
+- Connection string fuori dal repository tramite user-secrets.
+
+---
+
+## Prossimi passi (idee per il portfolio)
+
+- Frontend Blazor WASM o React per consumare le API.
+- Refresh token e revoca.
+- Allegati ai ticket (file storage).
+- Audit log delle modifiche.
+- Test di integrazione con Testcontainers/PostgreSQL.
+- Deploy gratuito su Render/Railway/Fly.io + database gestito.
+- Notifiche email reali con MailKit + Ethereal (test) o Brevo (free tier).
