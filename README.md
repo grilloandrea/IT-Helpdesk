@@ -203,6 +203,33 @@ POST /api/tickets
 
 L'invio email è astratto da `IEmailService`. L'implementazione demo (`ConsoleEmailService`) scrive l'email nei log: nessun account SMTP richiesto. Per usare un provider reale basta creare un `SmtpEmailService` e registrarlo al posto di quello console.
 
+Esempio di esecuzione con `--run-once`:
+
+```text
+info: Helpdesk.Infrastructure.Services.ConsoleEmailService[0]
+      ========== EMAIL ==========
+To: admin@helpdesk.local
+Subject: [Helpdesk] Riepilogo giornaliero - 16/11/2026
+
+      <h3>Ticket</h3>
+      <ul>
+      <li>Aperti / in lavorazione: <strong>2</strong></li>
+      <li>Non assegnati: <strong>1</strong></li>
+      <li>Inattivi da oltre la soglia: <strong>0</strong></li>
+      <li>Chiusi automaticamente in questo ciclo: <strong>0</strong></li>
+      </ul>
+      <h3>Asset</h3>
+      <ul>
+      <li>Assegnati: <strong>2</strong></li>
+      <li>Disponibili: <strong>3</strong></li>
+      <li>In riparazione: <strong>1</strong></li>
+      </ul>
+===========================
+info: Helpdesk.Worker.Services.MaintenanceRunner[0]
+      Riepilogo giornaliero inviato a admin@helpdesk.local.
+Ciclo di manutenzione eseguito. Uscita (--run-once).
+```
+
 Configurazione in `src/Helpdesk.Worker/appsettings.json`.
 
 ---
