@@ -126,10 +126,10 @@ app.MapControllers();
 app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 
 app.MapGet("/health", () => Results.Ok(new
-    {
-        status = "ok",
-        utc = DateTimeOffset.UtcNow
-    }))
+{
+    status = "ok",
+    utc = DateTimeOffset.UtcNow
+}))
     .WithTags("System")
     .WithSummary("Liveness probe used by hosting platforms.");
 
