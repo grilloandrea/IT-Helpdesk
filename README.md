@@ -10,6 +10,14 @@ L'obiettivo didattico è mostrare una **Clean Architecture** reale con **CQRS + 
 
 ---
 
+## Anteprima
+
+![Swagger: tutti gli endpoint](docs/swagger-overview.png)
+
+![Swagger: GET /api/tickets eseguito con JWT](docs/swagger-tickets.png)
+
+---
+
 ## Architettura
 
 ```mermaid
