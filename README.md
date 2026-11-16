@@ -1,5 +1,9 @@
 # IT Helpdesk & Asset Ticketing System
 
+[![CI](https://github.com/grilloandrea/IT-Helpdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/grilloandrea/IT-Helpdesk/actions/workflows/ci.yml)
+![.NET](https://img.shields.io/badge/.NET-10%20LTS-512BD4)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1)
+
 Progetto portfolio in **C# / ASP.NET Core 10 (LTS)** che implementa un helpdesk aziendale con gestione ticket, inventario hardware, autenticazione a ruoli e un Worker Service per le attività asincrone.
 
 L'obiettivo didattico è mostrare una **Clean Architecture** reale con **CQRS + MediatR**, **ASP.NET Core Identity + JWT**, **EF Core + PostgreSQL** e un **Background Service** .NET, usando solo strumenti gratuiti.
