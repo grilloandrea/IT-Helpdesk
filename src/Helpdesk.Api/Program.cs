@@ -121,8 +121,17 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapGet("/", () => Results.Redirect("/swagger"));
-app.MapGet("/health", () => Results.Ok(new { status = "ok", utc = DateTimeOffset.UtcNow }));
+
+// "/" is a convenience redirect for humans, so it stays out of the API docs.
+app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
+
+app.MapGet("/health", () => Results.Ok(new
+    {
+        status = "ok",
+        utc = DateTimeOffset.UtcNow
+    }))
+    .WithTags("System")
+    .WithSummary("Liveness probe used by hosting platforms.");
 
 // Apply migrations and seed demo data before accepting requests.
 await DbInitializer.InitializeAsync(app.Services);
