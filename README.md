@@ -3,6 +3,7 @@
 [![CI](https://github.com/grilloandrea/IT-Helpdesk/actions/workflows/ci.yml/badge.svg)](https://github.com/grilloandrea/IT-Helpdesk/actions/workflows/ci.yml)
 ![.NET](https://img.shields.io/badge/.NET-10%20LTS-512BD4)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-4169E1)
+![License](https://img.shields.io/badge/license-MIT-green)
 
 Progetto portfolio in **C# / ASP.NET Core 10 (LTS)** che implementa un helpdesk aziendale con gestione ticket, inventario hardware, autenticazione a ruoli e un Worker Service per le attività asincrone.
 
@@ -278,3 +279,9 @@ dotnet ef migrations script --project src/Helpdesk.Infrastructure --output migra
 - Test di integrazione con Testcontainers/PostgreSQL.
 - Deploy gratuito su Render/Railway/Fly.io + database gestito.
 - Notifiche email reali con MailKit + Ethereal (test) o Brevo (free tier).
+
+---
+
+## Licenza
+
+Rilasciato con licenza [MIT](LICENSE): puoi usare, modificare e distribuire il codice liberamente, mantenendo l'avviso di copyright.
