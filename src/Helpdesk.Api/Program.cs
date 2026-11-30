@@ -137,3 +137,10 @@ app.MapGet("/health", () => Results.Ok(new
 await DbInitializer.InitializeAsync(app.Services);
 
 app.Run();
+
+/// <summary>
+/// Entry point marker used by WebApplicationFactory in integration tests.
+/// </summary>
+public partial class Program
+{
+}

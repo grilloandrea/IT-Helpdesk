@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + test unitari + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -71,6 +71,11 @@ dotnet run --project src/Helpdesk.Worker
 # Worker: un solo ciclo ed esce (utile per smoke test)
 dotnet run --project src/Helpdesk.Worker -- --run-once
 
+# Test di integrazione: richiede un PostgreSQL dedicato e la variabile
+# HELPDESK_INTEGRATION_CONNECTION (vedi §12)
+dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release
+dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release
+
 # Migrazioni EF Core
 dotnet ef migrations add NomeMigrazione --project src/Helpdesk.Infrastructure --output-dir Persistence/Migrations
 dotnet ef database update --project src/Helpdesk.Infrastructure
@@ -81,6 +86,8 @@ Note:
 
 - La build deve restare a **0 errori e 0 warning**.
 - `migrations.sql` è ignorato da Git: non committarlo.
+- I test unitari e la CI usano `ITHelpdesk.sln`; il progetto di integrazione è escluso
+  dalla soluzione proprio per non rendere la suite di base dipendente da PostgreSQL.
 - `dotnet format --verify-no-changes` deve uscire pulito prima di ogni commit.
 - Se `dotnet format` segnala solo `FINALNEWLINE`, correggi con
   `dotnet format whitespace ITHelpdesk.sln`.
@@ -100,6 +107,7 @@ Database e utente applicativo:
 ```sql
 CREATE ROLE helpdesk_app LOGIN PASSWORD 'ScegliUnaPasswordSicura!';
 CREATE DATABASE helpdesk OWNER helpdesk_app;
+CREATE DATABASE helpdesk_integration OWNER helpdesk_app;
 ```
 
 Connection string fuori dal repository, tramite **user-secrets** (obbligatorio per API e
@@ -134,6 +142,7 @@ Helpdesk.Infrastructure  → Application (implementa le interfacce)
 Helpdesk.Api             → Application + Infrastructure (composition root)
 Helpdesk.Worker          → Application + Infrastructure (composition root)
 Helpdesk.UnitTests       → Domain + Application + Infrastructure
+Helpdesk.IntegrationTests → Api (+ Application e Domain per i DTO usati nei test)
 ```
 
 Regole non negoziabili:
@@ -197,6 +206,11 @@ src/
 tests/Helpdesk.UnitTests/
 ├── Domain/                              # regole di Ticket e Asset
 └── Application/                         # validatori FluentValidation
+
+tests/Helpdesk.IntegrationTests/
+├── Infrastructure/                      # factory, reset DB, helper HTTP
+├── *EndpointTests.cs                    # test HTTP end-to-end
+└── Helpdesk.IntegrationTests.csproj     # fuori da ITHelpdesk.sln (opt-in PostgreSQL)
 ```
 
 ---
@@ -387,6 +401,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 
 ## 12. Test
 
+### Test unitari
+
 - Framework: xUnit; Moq disponibile ma da usare solo quando serve davvero.
 - Nomi nel formato `Metodo_Scenario_RisultatoAtteso`.
 - Test di dominio in `tests/Helpdesk.UnitTests/Domain/`.
@@ -394,8 +410,28 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Usa date fisse e deterministiche (es. `new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero)`).
 - Niente database, rete, file system o `Thread.Sleep` nei test unitari.
 - Ogni nuova regola di dominio o validator deve avere almeno un test.
-- Esegui sempre l'intera suite: attualmente 12 test, tutti verdi in Debug e Release.
+- Esegui sempre l'intera suite unitaria: attualmente 12 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
+
+### Test di integrazione
+
+- Progetto separato: `tests/Helpdesk.IntegrationTests`, volutamente fuori da `ITHelpdesk.sln`.
+- Usano `WebApplicationFactory<Program>` e PostgreSQL reale; mai InMemory, SQLite o mock del DB.
+- Database dedicato `helpdesk_integration`, mai il database di sviluppo `helpdesk`.
+- `HELPDESK_INTEGRATION_CONNECTION` deve contenere il nome del database di test; il codice
+  rifiuta nomi che non contengono `integration` o che puntano a `helpdesk`.
+- All'avvio la fixture ricrea lo schema `public`, applica le migrazioni e carica il seed demo.
+- I test API coprono health check, autenticazione, visibilità ticket/asset per ruolo,
+  flusso ticket e principali errori HTTP.
+- Comandi dedicati:
+  `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
+  e `dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`.
+- Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
+- Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
+  messaggio azionabile.
+- Stato attuale: **12 test unitari + 18 test di integrazione**, tutti verdi.
+- La CI esistente resta volutamente limitata ai test unitari. L'esecuzione automatica
+  dei test di integrazione richiede un servizio PostgreSQL e va trattata come job separato.
 
 ---
 
@@ -482,7 +518,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 Prima di considerare concluso un task:
 
 - [ ] `dotnet build ITHelpdesk.sln -c Release` → 0 errori, 0 warning.
-- [ ] `dotnet test ITHelpdesk.sln -c Release` → tutti i test verdi.
+- [ ] `dotnet test ITHelpdesk.sln -c Release` → tutti i test unitari verdi.
+- [ ] Se il task tocca API, persistenza o autenticazione: test di integrazione eseguiti
+      contro PostgreSQL con il comando dedicato.
 - [ ] `dotnet format ITHelpdesk.sln --verify-no-changes` → pulito.
 - [ ] Se cambia lo schema: migrazione creata e applicata; seed ancora idempotente.
 - [ ] Se cambia l'API: Swagger aggiornato, `Helpdesk.Api.http` e README aggiornati.
@@ -515,7 +553,7 @@ Prima di considerare concluso un task:
 - Refresh token e revoca.
 - Allegati ai ticket.
 - Audit log.
-- Test di integrazione con PostgreSQL reale.
+- Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Email reali con MailKit + provider gratuito.
 - Deploy gratuito (Render/Railway/Fly.io) con database gestito.
 

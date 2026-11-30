@@ -53,7 +53,8 @@ IT-Helpdesk/
 │   ├── Helpdesk.Api/              # Web API, controller, middleware, Swagger
 │   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
 ├── tests/
-│   └── Helpdesk.UnitTests/        # xUnit: dominio e validatori
+│   ├── Helpdesk.UnitTests/         # xUnit: dominio e validatori
+│   └── Helpdesk.IntegrationTests/  # xUnit + PostgreSQL: API end-to-end
 ├── ITHelpdesk.sln
 └── README.md
 ```
@@ -237,11 +238,42 @@ Configurazione in `src/Helpdesk.Worker/appsettings.json`.
 
 ## Test
 
+### Test unitari
+
+I test unitari non richiedono database, rete o file system:
+
 ```powershell
-dotnet test
+dotnet test ITHelpdesk.sln -c Release
 ```
 
-Copertura attuale: regole di dominio (`Ticket`, `Asset`) e validatori FluentValidation.
+Copertura: regole di dominio (`Ticket`, `Asset`) e validatori FluentValidation.
+
+### Test di integrazione
+
+I test di integrazione usano PostgreSQL reale, applicano le migrazioni EF Core e
+verificano l'API HTTP completa: health check, autenticazione, visibilità per ruolo,
+ticket, asset e casi di errore. Non usano Docker, Testcontainers, InMemory o SQLite.
+
+Il progetto è volutamente fuori da `ITHelpdesk.sln`, così la suite unitaria e la CI
+restano eseguibili senza un database locale. Il primo passo è creare un database
+dedicato, separato da quello di sviluppo:
+
+```sql
+CREATE DATABASE helpdesk_integration OWNER helpdesk_app;
+```
+
+Poi esporta la connessione e avvia la suite:
+
+```powershell
+$env:HELPDESK_INTEGRATION_CONNECTION = "Host=localhost;Port=5432;Database=helpdesk_integration;Username=helpdesk_app;Password=ScegliUnaPasswordSicura!"
+dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release
+```
+
+La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il seed demo.
+Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
+nel nome, per evitare di cancellare dati di sviluppo.
+
+Stato attuale: **12 test unitari + 18 test di integrazione**, tutti verdi.
 
 ---
 
@@ -276,7 +308,7 @@ dotnet ef migrations script --project src/Helpdesk.Infrastructure --output migra
 - Refresh token e revoca.
 - Allegati ai ticket (file storage).
 - Audit log delle modifiche.
-- Test di integrazione con Testcontainers/PostgreSQL.
+- Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito su Render/Railway/Fly.io + database gestito.
 - Notifiche email reali con MailKit + Ethereal (test) o Brevo (free tier).
 
