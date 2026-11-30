@@ -3,9 +3,13 @@ using Helpdesk.Application.Tickets.Commands.AddTicketComment;
 using Helpdesk.Application.Tickets.Commands.AssignTicket;
 using Helpdesk.Application.Tickets.Commands.CreateTicket;
 using Helpdesk.Application.Tickets.Commands.UpdateTicketStatus;
+using Helpdesk.Application.Tickets.Commands.UploadTicketAttachment;
+using Helpdesk.Application.Tickets.Queries.DownloadTicketAttachment;
+using Helpdesk.Application.Tickets.Queries.GetTicketAttachments;
 using Helpdesk.Application.Tickets.Queries.GetTicketById;
 using Helpdesk.Application.Tickets.Queries.GetTickets;
 using Helpdesk.Domain.Constants;
+using Helpdesk.Domain.Entities;
 using Helpdesk.Domain.Enums;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
@@ -71,5 +75,50 @@ public sealed class TicketsController(IMediator mediator) : ControllerBase
             new AddTicketCommentCommand(id, request.Body),
             cancellationToken);
         return CreatedAtAction(nameof(GetById), new { id }, new { id = commentId });
+    }
+
+    /// <summary>Elenca i metadati degli allegati del ticket visibili all'utente corrente.</summary>
+    [HttpGet("{id:guid}/attachments")]
+    public async Task<IActionResult> GetAttachments(Guid id, CancellationToken cancellationToken)
+        => Ok(await mediator.Send(new GetTicketAttachmentsQuery(id), cancellationToken));
+
+    /// <summary>Carica un allegato sul ticket (multipart/form-data, massimo 10 MB).</summary>
+    [HttpPost("{id:guid}/attachments")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(TicketAttachment.MaxFileSizeBytes + 1024 * 1024)]
+    public async Task<IActionResult> UploadAttachment(
+        Guid id,
+        [FromForm] IFormFile? file,
+        CancellationToken cancellationToken)
+    {
+        await using var content = file?.OpenReadStream() ?? Stream.Null;
+
+        var attachmentId = await mediator.Send(
+            new UploadTicketAttachmentCommand(
+                id,
+                file?.FileName ?? string.Empty,
+                file?.ContentType ?? string.Empty,
+                file?.Length ?? 0,
+                content),
+            cancellationToken);
+
+        return CreatedAtAction(
+            nameof(DownloadAttachment),
+            new { id, attachmentId },
+            new { id = attachmentId });
+    }
+
+    /// <summary>Scarica un allegato del ticket dopo i controlli di visibilità.</summary>
+    [HttpGet("{id:guid}/attachments/{attachmentId:guid}/download")]
+    public async Task<IActionResult> DownloadAttachment(
+        Guid id,
+        Guid attachmentId,
+        CancellationToken cancellationToken)
+    {
+        var attachment = await mediator.Send(
+            new DownloadTicketAttachmentQuery(id, attachmentId),
+            cancellationToken);
+
+        return File(attachment.Content, attachment.ContentType, attachment.FileName);
     }
 }

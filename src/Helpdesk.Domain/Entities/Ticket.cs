@@ -26,6 +26,7 @@ public class Ticket : Entity
     public string? ResolutionNotes { get; private set; }
 
     public ICollection<TicketComment> Comments { get; private set; } = new List<TicketComment>();
+    public ICollection<TicketAttachment> Attachments { get; private set; } = new List<TicketAttachment>();
 
     private Ticket()
     {
@@ -120,6 +121,37 @@ public class Ticket : Entity
         Comments.Add(comment);
         Touch(now);
         return comment;
+    }
+
+    /// <summary>
+    /// Registers a file attachment on the ticket. Closed tickets cannot receive
+    /// new files; the attachment metadata is validated by the entity itself.
+    /// </summary>
+    public TicketAttachment AddAttachment(
+        Guid authorUserId,
+        string originalFileName,
+        string contentType,
+        long sizeBytes,
+        string storageKey,
+        DateTimeOffset now)
+    {
+        if (Status is TicketStatus.Closed)
+        {
+            throw new DomainException("Non è possibile allegare file a un ticket chiuso.");
+        }
+
+        var attachment = TicketAttachment.Create(
+            Id,
+            authorUserId,
+            originalFileName,
+            contentType,
+            sizeBytes,
+            storageKey,
+            now);
+
+        Attachments.Add(attachment);
+        Touch(now);
+        return attachment;
     }
 
     private void Touch(DateTimeOffset now)

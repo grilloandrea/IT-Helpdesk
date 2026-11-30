@@ -44,3 +44,6 @@ desktop.ini
 
 # EF Core generated artifacts that should not be committed
 migrations.sql
+
+# Local ticket attachment storage (configurable via Attachments:StoragePath)
+uploads/

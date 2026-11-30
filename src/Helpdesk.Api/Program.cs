@@ -16,7 +16,7 @@ var builder = WebApplication.CreateBuilder(args);
 // Clean Architecture composition root
 // ---------------------------------------------------------------------------
 builder.Services.AddApplication();
-builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);
 
 // The HTTP-specific current user implementation lives in the Api project.
 builder.Services.AddHttpContextAccessor();

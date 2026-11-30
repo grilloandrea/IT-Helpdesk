@@ -66,4 +66,38 @@ public class TicketTests
         Assert.Throws<DomainException>(() =>
             ticket.ChangeStatus(TicketStatus.InProgress, Now.AddHours(3)));
     }
+
+    [Fact]
+    public void AddAttachment_ShouldRegisterAttachmentAndUpdateLastActivity()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+
+        var attachment = ticket.AddAttachment(
+            UserId,
+            "errore.log",
+            "text/plain",
+            128,
+            "storage-key.log",
+            Now.AddMinutes(15));
+
+        Assert.Single(ticket.Attachments);
+        Assert.Equal(attachment.Id, ticket.Attachments.Single().Id);
+        Assert.Equal(Now.AddMinutes(15), ticket.LastActivityAtUtc);
+    }
+
+    [Fact]
+    public void ClosedTicket_CannotReceiveAttachments()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(2));
+
+        Assert.Throws<DomainException>(() => ticket.AddAttachment(
+            UserId,
+            "errore.log",
+            "text/plain",
+            128,
+            "storage-key.log",
+            Now.AddHours(3)));
+    }
 }

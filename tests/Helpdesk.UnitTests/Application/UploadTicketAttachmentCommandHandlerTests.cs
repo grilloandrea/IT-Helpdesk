@@ -1,0 +1,128 @@
+using System.Text;
+using Helpdesk.Application.Common.Interfaces;
+using Helpdesk.Application.Tickets.Commands.UploadTicketAttachment;
+using Helpdesk.Domain.Constants;
+using Helpdesk.Domain.Entities;
+using Helpdesk.Domain.Enums;
+using Microsoft.EntityFrameworkCore;
+using Moq;
+
+namespace Helpdesk.UnitTests.Application;
+
+public class UploadTicketAttachmentCommandHandlerTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task Handle_ValidAttachment_StoresFileAndPersistsMetadata()
+    {
+        var userId = Guid.NewGuid();
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, userId, Now);
+        var dbContext = CreateDbContext(ticket);
+        var storage = new FakeAttachmentStorage();
+        var handler = CreateHandler(dbContext, storage, userId);
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("contenuto"));
+
+        var attachmentId = await handler.Handle(
+            new UploadTicketAttachmentCommand(ticket.Id, "nota.txt", "text/plain", content.Length, content),
+            CancellationToken.None);
+
+        var attachment = Assert.Single(ticket.Attachments);
+        Assert.Equal(attachmentId, attachment.Id);
+        Assert.Equal("nota.txt", attachment.OriginalFileName);
+        Assert.Equal("text/plain", attachment.ContentType);
+        Assert.Equal(content.Length, attachment.SizeBytes);
+        Assert.Equal(storage.SavedKey, attachment.StorageKey);
+        Assert.Equal(Now, attachment.CreatedAtUtc);
+        Assert.False(storage.DeleteCalled);
+        dbContext.Verify(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_WhenPersistenceFails_DeletesStoredFile()
+    {
+        var userId = Guid.NewGuid();
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, userId, Now);
+        var dbContext = CreateDbContext(ticket, failOnSave: true);
+        var storage = new FakeAttachmentStorage();
+        var handler = CreateHandler(dbContext, storage, userId);
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("contenuto"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Handle(
+            new UploadTicketAttachmentCommand(ticket.Id, "nota.txt", "text/plain", content.Length, content),
+            CancellationToken.None));
+
+        Assert.True(storage.DeleteCalled);
+        Assert.Equal(storage.SavedKey, storage.DeletedKey);
+    }
+
+    private static UploadTicketAttachmentCommandHandler CreateHandler(
+        Mock<IApplicationDbContext> dbContext,
+        IAttachmentStorage storage,
+        Guid userId)
+    {
+        var currentUser = new Mock<ICurrentUserService>();
+        currentUser.SetupGet(user => user.UserId).Returns(userId);
+        currentUser.Setup(user => user.IsInRole(Roles.EndUser)).Returns(true);
+
+        var clock = new Mock<IDateTimeProvider>();
+        clock.SetupGet(provider => provider.UtcNow).Returns(Now);
+
+        return new UploadTicketAttachmentCommandHandler(dbContext.Object, currentUser.Object, clock.Object, storage);
+    }
+
+    private static Mock<IApplicationDbContext> CreateDbContext(Ticket ticket, bool failOnSave = false)
+    {
+        var queryable = new TestAsyncEnumerable<Ticket>(new[] { ticket });
+        var query = (IQueryable<Ticket>)queryable;
+
+        var dbSet = new Mock<DbSet<Ticket>>();
+        dbSet.As<IQueryable<Ticket>>().Setup(set => set.Provider).Returns(query.Provider);
+        dbSet.As<IQueryable<Ticket>>().Setup(set => set.Expression).Returns(query.Expression);
+        dbSet.As<IQueryable<Ticket>>().Setup(set => set.ElementType).Returns(query.ElementType);
+        dbSet.As<IQueryable<Ticket>>().Setup(set => set.GetEnumerator()).Returns(() => query.GetEnumerator());
+
+        var attachmentDbSet = new Mock<DbSet<TicketAttachment>>();
+
+        var dbContext = new Mock<IApplicationDbContext>();
+        dbContext.SetupGet(context => context.Tickets).Returns(dbSet.Object);
+        dbContext.SetupGet(context => context.TicketAttachments).Returns(attachmentDbSet.Object);
+
+        if (failOnSave)
+        {
+            dbContext
+                .Setup(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Errore simulato."));
+        }
+        else
+        {
+            dbContext
+                .Setup(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(1);
+        }
+
+        return dbContext;
+    }
+
+    private sealed class FakeAttachmentStorage : IAttachmentStorage
+    {
+        public string SavedKey { get; private set; } = string.Empty;
+        public string? DeletedKey { get; private set; }
+        public bool DeleteCalled => DeletedKey is not null;
+
+        public Task<string> SaveAsync(Stream content, string fileExtension, CancellationToken cancellationToken)
+        {
+            SavedKey = $"stored-{Guid.NewGuid():N}{fileExtension}";
+            return Task.FromResult(SavedKey);
+        }
+
+        public Task<Stream> OpenReadAsync(string storageKey, CancellationToken cancellationToken)
+            => Task.FromResult<Stream>(new MemoryStream());
+
+        public Task DeleteAsync(string storageKey, CancellationToken cancellationToken)
+        {
+            DeletedKey = storageKey;
+            return Task.CompletedTask;
+        }
+    }
+}

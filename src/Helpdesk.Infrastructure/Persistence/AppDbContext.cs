@@ -12,6 +12,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 {
     public DbSet<Ticket> Tickets => Set<Ticket>();
     public DbSet<TicketComment> TicketComments => Set<TicketComment>();
+    public DbSet<TicketAttachment> TicketAttachments => Set<TicketAttachment>();
     public DbSet<Asset> Assets => Set<Asset>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 

@@ -49,7 +49,7 @@ IT-Helpdesk/
 ├── src/
 │   ├── Helpdesk.Domain/           # Entità, enum, regole di business, eccezioni
 │   ├── Helpdesk.Application/      # CQRS (MediatR), DTO, validatori, interfacce
-│   ├── Helpdesk.Infrastructure/   # EF Core, PostgreSQL, Identity, JWT, email, seed
+│   ├── Helpdesk.Infrastructure/   # EF Core, PostgreSQL, Identity, JWT, email, storage allegati, seed
 │   ├── Helpdesk.Api/              # Web API, controller, middleware, Swagger
 │   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
 ├── tests/
@@ -166,6 +166,9 @@ Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket i
 | PUT | `/api/tickets/{id}/assign` | Admin, Tecnico | Assegna a un tecnico |
 | PUT | `/api/tickets/{id}/status` | Admin, Tecnico | Cambia stato / note risoluzione |
 | POST | `/api/tickets/{id}/comments` | Proprietario, Tecnico, Admin | Aggiunge commento |
+| GET | `/api/tickets/{id}/attachments` | Proprietario, Tecnico, Admin | Elenco metadati degli allegati |
+| POST | `/api/tickets/{id}/attachments` | Proprietario, Tecnico, Admin | Carica un allegato (multipart, max 10 MB) |
+| GET | `/api/tickets/{id}/attachments/{attachmentId}/download` | Proprietario, Tecnico, Admin | Download autorizzato dell'allegato |
 | GET | `/api/assets` | Tutti | Inventario (UtenteBase vede solo i propri) |
 | GET | `/api/assets/{id}` | Tutti | Dettaglio asset |
 | POST | `/api/assets` | Admin | Crea asset |
@@ -195,6 +198,35 @@ Il refresh token è monouso: ogni chiamata a `/api/auth/refresh` revoca il token
 restituisce una nuova coppia. Il logout revoca soltanto il token inviato, quindi gli altri
 dispositivi restano autenticati. La durata si configura con `Jwt:RefreshTokenExpiryDays`
 (default 14 giorni).
+
+### Allegati ai ticket
+
+Gli allegati usano uno storage locale gratuito, dietro l'interfaccia
+`IAttachmentStorage` di Application. L'implementazione predefinita
+(`LocalAttachmentStorage`) scrive i file in una directory configurabile e può essere
+sostituita in futuro con object storage senza modificare command, query o dominio.
+
+- Dimensione massima: **10 MB** per file.
+- Estensioni ammesse: `.png`, `.jpg`, `.jpeg`, `.gif`, `.pdf`, `.txt`, `.log`, `.csv`,
+  `.docx`, `.xlsx`, `.zip`. I file eseguibili e le estensioni non in elenco vengono
+  rifiutati.
+- Il content type dichiarato dal client deve essere compatibile con l'estensione.
+- Il nome interno è casuale e generato dal server; il nome originale viene conservato
+  solo come metadato per il download.
+- I metadati (ticket, autore, nome originale, content type, dimensione e data UTC) sono
+  salvati nella tabella `TicketAttachments`.
+- Visibilità e autorizzazione sono le stesse dei ticket: il proprietario vede i propri,
+  tecnici e admin vedono tutti.
+- La directory predefinita è `uploads`, relativa alla content root dell'API. Si configura
+  con `Attachments:StoragePath` ed è esclusa da Git.
+
+Esempio di upload con `curl`:
+
+```powershell
+curl -X POST "http://localhost:5253/api/tickets/$TicketId/attachments" `
+  -H "Authorization: Bearer $Token" `
+  -F "file=@C:\temp\screenshot.png;type=image/png"
+```
 
 ---
 
@@ -267,7 +299,8 @@ I test unitari non richiedono database, rete o file system:
 dotnet test ITHelpdesk.sln -c Release
 ```
 
-Copertura: regole di dominio (`Ticket`, `Asset`, `RefreshToken`) e validatori FluentValidation.
+Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`),
+validatori FluentValidation e handler con storage fake (nessun file system reale).
 
 ### Test di integrazione
 
@@ -294,7 +327,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **16 test unitari + 23 test di integrazione**, tutti verdi.
+Stato attuale: **33 test unitari + 29 test di integrazione**, tutti verdi.
 
 ---
 
@@ -312,7 +345,9 @@ dotnet ef migrations script --project src/Helpdesk.Infrastructure --output migra
 ```
 
 La migrazione `AddRefreshTokens` crea la tabella `RefreshTokens` usata per conservare
-gli hash, le scadenze e le revoche dei refresh token.
+gli hash, le scadenze e le revoche dei refresh token. La migrazione
+`AddTicketAttachments` crea la tabella `TicketAttachments` con i metadati degli allegati
+e il collegamento al ticket.
 
 ---
 
@@ -322,7 +357,8 @@ gli hash, le scadenze e le revoche dei refresh token.
 - JWT HS256 con issuer/audience/scadenza validati; chiave configurabile (in produzione usare user-secrets o variabili d'ambiente).
 - Refresh token opachi, salvati solo come hash SHA-256, con rotazione obbligatoria, scadenza e revoca per singolo dispositivo.
 - Autorizzazione per ruolo con `[Authorize(Roles = ...)]`.
-- Un `UtenteBase` vede solo i propri ticket e i propri asset; un Tecnico vede la coda; un Admin vede tutto.
+- Un `UtenteBase` vede solo i propri ticket, i propri asset e i propri allegati; un Tecnico vede la coda; un Admin vede tutto.
+- Upload con allowlist di estensioni/content type, limite a 10 MB, nomi interni casuali e protezione da path traversal.
 - Connection string fuori dal repository tramite user-secrets.
 
 ---
@@ -330,7 +366,6 @@ gli hash, le scadenze e le revoche dei refresh token.
 ## Prossimi passi (idee per il portfolio)
 
 - Frontend Blazor WASM o React per consumare le API.
-- Allegati ai ticket (file storage).
 - Audit log delle modifiche.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito su Render/Railway/Fly.io + database gestito.

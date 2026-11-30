@@ -9,6 +9,20 @@ namespace Helpdesk.IntegrationTests.Infrastructure;
 /// </summary>
 public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>
 {
+    private readonly string _attachmentStoragePath = Path.Combine(
+        Path.GetTempPath(),
+        "helpdesk-integration-attachments",
+        Guid.NewGuid().ToString("N"));
+    private readonly string? _previousAttachmentStoragePath;
+
+    public ApiWebApplicationFactory()
+    {
+        // AddInfrastructure reads this value while Program registers the services,
+        // before the in-memory configuration of the test host is applied.
+        _previousAttachmentStoragePath = Environment.GetEnvironmentVariable("Attachments__StoragePath");
+        Environment.SetEnvironmentVariable("Attachments__StoragePath", _attachmentStoragePath);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -20,5 +34,33 @@ public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>
                 ["Logging:LogLevel:Microsoft.AspNetCore"] = "Warning"
             });
         });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+
+        if (!disposing)
+        {
+            return;
+        }
+
+        if (Directory.Exists(_attachmentStoragePath))
+        {
+            try
+            {
+                Directory.Delete(_attachmentStoragePath, recursive: true);
+            }
+            catch (IOException)
+            {
+                // The temporary directory is outside the repository; cleanup is best effort.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // The temporary directory is outside the repository; cleanup is best effort.
+            }
+        }
+
+        Environment.SetEnvironmentVariable("Attachments__StoragePath", _previousAttachmentStoragePath);
     }
 }

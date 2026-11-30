@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 var builder = Host.CreateApplicationBuilder(args);
 
 builder.Services.AddApplication();
-builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);
 builder.Services.Configure<WorkerOptions>(builder.Configuration.GetSection(WorkerOptions.SectionName));
 
 // The worker runs as a system process, without an HTTP user.

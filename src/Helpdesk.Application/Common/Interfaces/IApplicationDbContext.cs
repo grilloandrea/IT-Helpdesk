@@ -11,6 +11,7 @@ public interface IApplicationDbContext
 {
     DbSet<Ticket> Tickets { get; }
     DbSet<TicketComment> TicketComments { get; }
+    DbSet<TicketAttachment> TicketAttachments { get; }
     DbSet<Asset> Assets { get; }
     DbSet<RefreshToken> RefreshTokens { get; }
 

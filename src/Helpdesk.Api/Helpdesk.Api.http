@@ -3,6 +3,8 @@
 @TechToken = INCOLLA_QUI_IL_TOKEN_TECNICO
 @UserToken = INCOLLA_QUI_IL_TOKEN_UTENTE
 @RefreshToken = INCOLLA_QUI_IL_REFRESH_TOKEN
+@TicketId = 00000000-0000-0000-0000-000000000000
+@AttachmentId = 00000000-0000-0000-0000-000000000000
 
 ### Health check
 GET {{Helpdesk_Host}}/health
@@ -74,7 +76,7 @@ Content-Type: application/json
 }
 
 ### Dettaglio ticket (sostituisci l'ID)
-GET {{Helpdesk_Host}}/api/tickets/00000000-0000-0000-0000-000000000000
+GET {{Helpdesk_Host}}/api/tickets/{{TicketId}}
 Authorization: Bearer {{TechToken}}
 
 ### Assegna ticket a un tecnico
@@ -97,13 +99,33 @@ Content-Type: application/json
 }
 
 ### Commenta un ticket
-POST {{Helpdesk_Host}}/api/tickets/00000000-0000-0000-0000-000000000000/comments
+POST {{Helpdesk_Host}}/api/tickets/{{TicketId}}/comments
 Authorization: Bearer {{UserToken}}
 Content-Type: application/json
 
 {
   "body": "Grazie, ora sembra funzionare correttamente."
 }
+
+### Elenco metadati degli allegati del ticket
+GET {{Helpdesk_Host}}/api/tickets/{{TicketId}}/attachments
+Authorization: Bearer {{UserToken}}
+
+### Carica un allegato (multipart/form-data, massimo 10 MB)
+POST {{Helpdesk_Host}}/api/tickets/{{TicketId}}/attachments
+Authorization: Bearer {{UserToken}}
+Content-Type: multipart/form-data; boundary=HelpdeskBoundary
+
+--HelpdeskBoundary
+Content-Disposition: form-data; name="file"; filename="screenshot.png"
+Content-Type: image/png
+
+< ../../docs/swagger-overview.png
+--HelpdeskBoundary--
+
+### Scarica un allegato
+GET {{Helpdesk_Host}}/api/tickets/{{TicketId}}/attachments/{{AttachmentId}}/download
+Authorization: Bearer {{UserToken}}
 
 ### Inventario asset
 GET {{Helpdesk_Host}}/api/assets

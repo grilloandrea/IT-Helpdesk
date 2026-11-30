@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -121,6 +121,8 @@ dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Po
 Migrazioni e seed vengono applicati automaticamente all'avvio di API e Worker
 (`DbInitializer.InitializeAsync`), quindi il primo avvio crea schema e dati demo.
 La durata dei refresh token si configura con `Jwt:RefreshTokenExpiryDays` (default 14).
+La directory degli allegati si configura con `Attachments:StoragePath` (default `uploads`,
+relativa alla content root dell'API) ed è esclusa da Git. Il limite per file è 10 MB.
 
 Utenti demo creati dal seed:
 
@@ -169,7 +171,7 @@ src/
 ├── Helpdesk.Domain/
 │   ├── Common/Entity.cs                 # Id Guid generato in memoria
 │   ├── Constants/Roles.cs               # Admin, Tecnico, UtenteBase (unica fonte)
-│   ├── Entities/                        # Ticket, TicketComment, Asset, RefreshToken
+│   ├── Entities/                        # Ticket, TicketComment, TicketAttachment, Asset, RefreshToken
 │   ├── Enums/                           # stati, priorità, categorie
 │   └── Exceptions/DomainException.cs
 ├── Helpdesk.Application/
@@ -190,6 +192,7 @@ src/
 │   ├── Identity/ApplicationUser.cs
 │   ├── Security/                        # JwtSettings, JwtTokenService
 │   ├── Services/                        # IdentityService, ConsoleEmailService, DateTimeProvider
+│   ├── Storage/                         # IAttachmentStorage locale (file random, path sicuri)
 │   └── DependencyInjection.cs
 ├── Helpdesk.Api/
 │   ├── Controllers/                     # thin controller
@@ -206,8 +209,8 @@ src/
     └── WorkerOptions.cs
 
 tests/Helpdesk.UnitTests/
-├── Domain/                              # regole di Ticket e Asset
-└── Application/                         # validatori FluentValidation
+├── Domain/                              # regole di Ticket, TicketAttachment e Asset
+└── Application/                         # validatori FluentValidation e handler con storage fake
 
 tests/Helpdesk.IntegrationTests/
 ├── Infrastructure/                      # factory, reset DB, helper HTTP
@@ -310,11 +313,25 @@ Tutto viene scoperto per assembly scanning (`AddApplication`, `AddInfrastructure
   - un ticket `Closed` non può essere modificato;
   - `Resolved` e `Closed` richiedono note di risoluzione (esistenti o passate).
 - `AddComment` crea il commento e aggiorna l'attività.
+- `AddAttachment` registra un `TicketAttachment`, aggiorna l'attività e rifiuta i ticket
+  `Closed`.
 - Ogni interazione aggiorna `UpdatedAtUtc` e `LastActivityAtUtc` tramite `Touch`.
 - Il Worker usa `LastActivityAtUtc` per la chiusura automatica.
 
 Stati: `New`, `InProgress`, `WaitingForUser`, `Resolved`, `Closed`.
 Priorità: `Low`, `Medium`, `High`, `Critical`.
+
+### TicketAttachment
+
+- Metadati: ticket, autore, nome originale, content type, dimensione, chiave di storage e
+  data UTC. Il contenuto binario non è nel database.
+- Estensioni ammesse: `.png`, `.jpg`, `.jpeg`, `.gif`, `.pdf`, `.txt`, `.log`, `.csv`,
+  `.docx`, `.xlsx`, `.zip`. Il content type deve essere compatibile con l'estensione.
+- Dimensione massima: 10 MB (`TicketAttachment.MaxFileSizeBytes`).
+- Il nome originale non può contenere separatori di percorso, segmenti `..` o caratteri
+  di controllo; la chiave di storage è un nome semplice generato dal server.
+- `IAttachmentStorage` vive in Application; `LocalAttachmentStorage` è l'implementazione
+  locale in Infrastructure e non contiene regole di business.
 
 ### Asset
 
@@ -349,6 +366,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - `RefreshTokens` conserva `UserId`, hash SHA-256 (unico), date di creazione/scadenza,
   revoca e hash del token sostitutivo. Il valore opaco restituito al client non viene
   mai salvato in chiaro. La migrazione `AddRefreshTokens` crea la tabella omonima.
+- `TicketAttachments` conserva solo i metadati e la chiave casuale dello storage; il file
+  vive nella directory configurata, fuori dal database e fuori da Git. La migrazione
+  `AddTicketAttachments` crea la tabella omonima con FK `TicketId` in cascata.
 - Le migrazioni sono generate con `dotnet ef` e **non vanno modificate a mano**.
   Sono escluse dalle regole di stile in `.editorconfig`.
 - `DbInitializer` deve restare idempotente: migra, crea i ruoli mancanti, crea gli utenti
@@ -371,6 +391,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - `POST /api/auth/refresh` è anonimo, ruota il refresh token e rifiuta token scaduti,
   revocati o già usati.
 - `POST /api/auth/logout` è anonimo e revoca solo il refresh token corrente.
+- Gli allegati usano `GET/POST /api/tickets/{id}/attachments` e
+  `GET /api/tickets/{id}/attachments/{attachmentId}/download`; l'upload è
+  `multipart/form-data` con limite di 10 MB.
 - `/health` è taggato `System`; il redirect `/` → `/swagger` è escluso dalla documentazione.
 - La policy CORS `Frontend` è permissiva per la demo: se si va in produzione va ristretta.
 - L'avviso "Failed to determine the https port for redirect" con il profilo `http` è noto e
@@ -384,6 +407,7 @@ Autorizzazione:
 | Refresh / Logout | Anonimi, autenticati dal refresh token opaco |
 | Ruoli elevati | Solo un Admin autenticato può crearli |
 | Ticket | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
+| Allegati | Stesse regole dei ticket; download solo dopo `TicketAccess` |
 | Asset | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
 | Dashboard | Admin/Tecnico |
 | Creazione asset | Solo Admin |
@@ -423,7 +447,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Usa date fisse e deterministiche (es. `new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero)`).
 - Niente database, rete, file system o `Thread.Sleep` nei test unitari.
 - Ogni nuova regola di dominio o validator deve avere almeno un test.
-- Esegui sempre l'intera suite unitaria: attualmente 16 test, tutti verdi in Debug e Release.
+- I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
+- Esegui sempre l'intera suite unitaria: attualmente 33 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -435,14 +460,15 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   rifiuta nomi che non contengono `integration` o che puntano a `helpdesk`.
 - All'avvio la fixture ricrea lo schema `public`, applica le migrazioni e carica il seed demo.
 - I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
-  token, visibilità ticket/asset per ruolo, flusso ticket e principali errori HTTP.
+  token, visibilità ticket/asset per ruolo, flusso ticket, upload/elenco/download degli
+  allegati, autorizzazione per ruolo e principali errori HTTP.
 - Comandi dedicati:
   `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
   e `dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`.
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **16 test unitari + 23 test di integrazione**, tutti verdi.
+- Stato attuale: **33 test unitari + 29 test di integrazione**, tutti verdi.
 - La CI esistente resta volutamente limitata ai test unitari. L'esecuzione automatica
   dei test di integrazione richiede un servizio PostgreSQL e va trattata come job separato.
 
@@ -503,7 +529,12 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I refresh token devono essere casuali, opachi, monouso e salvati solo come hash.
 - La rotazione deve essere atomica: un token già revocato o scaduto non può generare
   una nuova coppia. Il logout revoca solo il token corrente, non gli altri dispositivi.
-- Non loggare token, password o dati sensibili.
+- Gli allegati devono usare una allowlist di estensioni/content type, un limite di 10 MB,
+  nomi interni casuali e la validazione del percorso contro la directory configurata.
+- Non usare mai il nome file fornito dal client come percorso e non servire file senza
+  i controlli di visibilità del ticket.
+- La directory `uploads` è esclusa da Git: non committare file caricati.
+- Non loggare token, password, contenuto dei file o dati sensibili.
 - Valida sempre l'input con FluentValidation e con le invarianti di dominio.
 - Non fidarti del client per ruoli, proprietario o stato: ricontrolla nell'handler.
 - La registrazione pubblica crea solo `UtenteBase`; i ruoli elevati richiedono un Admin.
@@ -566,7 +597,6 @@ Prima di considerare concluso un task:
 ## 19. Idee future (solo se richieste)
 
 - Frontend Blazor WASM o React.
-- Allegati ai ticket.
 - Audit log.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Email reali con MailKit + provider gratuito.
