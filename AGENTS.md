@@ -1,0 +1,522 @@
+# AGENTS.md
+
+Istruzioni operative per agenti AI e promemoria per chi contribuisce a questo repository.
+
+Prima di modificare il codice leggi `README.md` (presentazione del progetto) e questo file
+(regole di lavoro). In caso di dubbio, segui il pattern già presente nel codice invece di
+inventarne uno nuovo.
+
+---
+
+## 1. Contesto
+
+- **Progetto**: IT Helpdesk & Asset Ticketing System, progetto portfolio pubblico.
+- **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
+- **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
+  PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
+- **Stato**: API + Worker + test unitari + CI GitHub Actions funzionanti.
+- **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
+  namespace e commenti XML in **inglese** (vedi §13).
+
+Il codice deve restare leggibile e "da portfolio": niente scorciatoie demo, niente logica
+di business nei controller, niente dipendenze a pagamento.
+
+---
+
+## 2. Stack e versioni
+
+| Componente | Scelta |
+|---|---|
+| Runtime | .NET 10 LTS (`net10.0`) |
+| Web | ASP.NET Core Web API (controller) |
+| CQRS | MediatR **12.4.1** (fissato) |
+| Validazione | FluentValidation 11.11.0 |
+| ORM | EF Core 10 + Npgsql.EntityFrameworkCore.PostgreSQL 10 |
+| Database | PostgreSQL 18 |
+| Sicurezza | ASP.NET Core Identity + JWT HS256 |
+| Documentazione | Swashbuckle 7.* / Swagger UI |
+| Test | xUnit 2.9.3 + Moq 4.* |
+| CI | GitHub Actions, `ubuntu-latest`, .NET 10 |
+
+Vincoli:
+
+- **Non aggiornare MediatR oltre la 12.4.1**: dalla 13 la licenza non è più Apache 2.0.
+- **Niente Docker** e niente servizi a pagamento.
+- Non introdurre pacchetti se il framework .NET copre già il caso.
+- Le versioni sono nei singoli `.csproj`: non esiste Central Package Management.
+  Non introdurlo senza richiesta esplicita.
+
+---
+
+## 3. Comandi rapidi
+
+Eseguire dalla root del repository (`ITHelpdesk.sln`).
+
+```powershell
+# Ripristino, build e test
+dotnet restore ITHelpdesk.sln
+dotnet build ITHelpdesk.sln -c Release
+dotnet test ITHelpdesk.sln -c Release
+
+# Stile: verifica (CI) e correzione automatica
+dotnet format ITHelpdesk.sln --verify-no-changes
+dotnet format whitespace ITHelpdesk.sln
+
+# API (Swagger su http://localhost:5253/swagger)
+dotnet run --project src/Helpdesk.Api --launch-profile http
+
+# Worker in loop
+dotnet run --project src/Helpdesk.Worker
+
+# Worker: un solo ciclo ed esce (utile per smoke test)
+dotnet run --project src/Helpdesk.Worker -- --run-once
+
+# Migrazioni EF Core
+dotnet ef migrations add NomeMigrazione --project src/Helpdesk.Infrastructure --output-dir Persistence/Migrations
+dotnet ef database update --project src/Helpdesk.Infrastructure
+dotnet ef migrations script --project src/Helpdesk.Infrastructure --output migrations.sql
+```
+
+Note:
+
+- La build deve restare a **0 errori e 0 warning**.
+- `migrations.sql` è ignorato da Git: non committarlo.
+- `dotnet format --verify-no-changes` deve uscire pulito prima di ogni commit.
+- Se `dotnet format` segnala solo `FINALNEWLINE`, correggi con
+  `dotnet format whitespace ITHelpdesk.sln`.
+
+---
+
+## 4. Setup locale
+
+Prerequisiti:
+
+- .NET SDK 10 (o superiore).
+- PostgreSQL 18 in esecuzione su `localhost:5432`.
+- `dotnet-ef`: `dotnet tool install --global dotnet-ef`.
+
+Database e utente applicativo:
+
+```sql
+CREATE ROLE helpdesk_app LOGIN PASSWORD 'ScegliUnaPasswordSicura!';
+CREATE DATABASE helpdesk OWNER helpdesk_app;
+```
+
+Connection string fuori dal repository, tramite **user-secrets** (obbligatorio per API e
+Worker, che sono processi separati):
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=helpdesk;Username=helpdesk_app;Password=ScegliUnaPasswordSicura!" --project src/Helpdesk.Api
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=helpdesk;Username=helpdesk_app;Password=ScegliUnaPasswordSicura!" --project src/Helpdesk.Worker
+```
+
+Migrazioni e seed vengono applicati automaticamente all'avvio di API e Worker
+(`DbInitializer.InitializeAsync`), quindi il primo avvio crea schema e dati demo.
+
+Utenti demo creati dal seed:
+
+| Ruolo | Email | Password |
+|---|---|---|
+| Admin | `admin@helpdesk.local` | `Admin123!` |
+| Tecnico | `tecnico@helpdesk.local` | `Tecnico123!` |
+| Utente Base | `utente@helpdesk.local` | `Utente123!` |
+
+Queste credenziali sono volutamente nel repository (demo). Non riutilizzarle in produzione.
+
+---
+
+## 5. Architettura e regole di dipendenza
+
+```text
+Helpdesk.Domain          → nessuna dipendenza
+Helpdesk.Application     → Domain (+ MediatR, FluentValidation, astrazioni EF Core)
+Helpdesk.Infrastructure  → Application (implementa le interfacce)
+Helpdesk.Api             → Application + Infrastructure (composition root)
+Helpdesk.Worker          → Application + Infrastructure (composition root)
+Helpdesk.UnitTests       → Domain + Application + Infrastructure
+```
+
+Regole non negoziabili:
+
+1. **Domain** non conosce EF Core, ASP.NET Core, MediatR o Infrastructure.
+2. **Application** non referenzia Infrastructure né ASP.NET Core. Può usare EF Core solo
+   tramite `IApplicationDbContext`, `DbSet` e `IQueryable` (scelta pragmatica già adottata).
+3. **Infrastructure** implementa le interfacce di Application; non contiene regole di
+   business, solo persistenza, Identity, JWT, email e servizi di sistema.
+4. **Api** e **Worker** sono composition root: registrano i servizi e traducono input/output.
+   Non spostare logica di business qui.
+5. I controller non usano mai `AppDbContext` direttamente: chiamano solo `IMediator.Send(...)`.
+6. Non creare un secondo `DbContext` o un secondo strato di mapping "parallelo".
+7. Non violare le dipendenze "per far compilare": se serve un dato, aggiungi
+   un'interfaccia in Application e implementala in Infrastructure.
+
+---
+
+## 6. Mappa del codice
+
+```text
+src/
+├── Helpdesk.Domain/
+│   ├── Common/Entity.cs                 # Id Guid generato in memoria
+│   ├── Constants/Roles.cs               # Admin, Tecnico, UtenteBase (unica fonte)
+│   ├── Entities/                        # Ticket, TicketComment, Asset
+│   ├── Enums/                           # stati, priorità, categorie
+│   └── Exceptions/DomainException.cs
+├── Helpdesk.Application/
+│   ├── <Area>/Commands/<Nome>/          # record + validator + handler nello stesso file
+│   ├── <Area>/Queries/<Nome>/           # query + handler
+│   ├── <Area>/Dtos/                     # DTO di risposta (record)
+│   ├── <Area>/*Mapping.cs               # mapping entità → DTO
+│   ├── Common/Behaviors/                # ValidationBehavior (MediatR)
+│   ├── Common/Interfaces/               # contratti verso l'infrastruttura
+│   ├── Common/Models/                   # modelli condivisi
+│   └── DependencyInjection.cs           # scansione assembly: niente registrazioni manuali
+├── Helpdesk.Infrastructure/
+│   ├── Persistence/AppDbContext.cs      # IdentityDbContext + IApplicationDbContext
+│   ├── Persistence/Configurations/      # IEntityTypeConfiguration per entità
+│   ├── Persistence/Migrations/          # generate, non modificare a mano
+│   ├── Persistence/DbInitializer.cs     # migrate + seed idempotente
+│   ├── Identity/ApplicationUser.cs
+│   ├── Security/                        # JwtSettings, JwtTokenService
+│   ├── Services/                        # IdentityService, ConsoleEmailService, DateTimeProvider
+│   └── DependencyInjection.cs
+├── Helpdesk.Api/
+│   ├── Controllers/                     # thin controller
+│   ├── Contracts/Requests.cs            # body delle richieste HTTP
+│   ├── Middleware/ExceptionHandlingMiddleware.cs
+│   ├── Services/HttpContextCurrentUserService.cs
+│   ├── Program.cs                       # composition root + pipeline
+│   └── Helpdesk.Api.http                # esempi pronti per VS Code / Visual Studio
+└── Helpdesk.Worker/
+    ├── Program.cs                       # composition root + --run-once
+    ├── DailyMaintenanceWorker.cs        # loop BackgroundService
+    ├── Services/MaintenanceRunner.cs    # logica riusabile del ciclo
+    ├── Services/SystemCurrentUserService.cs
+    └── WorkerOptions.cs
+
+tests/Helpdesk.UnitTests/
+├── Domain/                              # regole di Ticket e Asset
+└── Application/                         # validatori FluentValidation
+```
+
+---
+
+## 7. Pattern CQRS: come aggiungere una funzionalità
+
+### 7.1 Command (scrittura)
+
+Un command è un `record` che implementa `IRequest<T>`; validator e handler stanno nello
+stesso file, come nel resto del progetto.
+
+```csharp
+public sealed record DoSomethingCommand(Guid Id, string Value) : IRequest<Guid>;
+
+public sealed class DoSomethingCommandValidator : AbstractValidator<DoSomethingCommand>
+{
+    public DoSomethingCommandValidator()
+    {
+        RuleFor(x => x.Value).NotEmpty().WithMessage("Il valore è obbligatorio.");
+    }
+}
+
+public sealed class DoSomethingCommandHandler(
+    IApplicationDbContext dbContext,
+    ICurrentUserService currentUser,
+    IDateTimeProvider clock)
+    : IRequestHandler<DoSomethingCommand, Guid>
+{
+    public async Task<Guid> Handle(DoSomethingCommand request, CancellationToken cancellationToken)
+    {
+        var userId = currentUser.UserId
+            ?? throw new ForbiddenAccessException("Devi essere autenticato.");
+
+        // Regole di business nell'entità, non nell'handler.
+        var entity = MyEntity.Create(request.Value, userId, clock.UtcNow);
+
+        dbContext.MyEntities.Add(entity);
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return entity.Id;
+    }
+}
+```
+
+### 7.2 Query (lettura)
+
+- Usa `AsNoTracking()`.
+- Restituisce DTO (`record`), mai entità.
+- Non modifica lo stato e non chiama `SaveChangesAsync`.
+- Applica sempre il filtro di visibilità dell'utente corrente.
+- Mantieni i limiti già presenti (`Take(200)` ticket, `Take(500)` asset) per evitare
+  risposte illimitate.
+
+### 7.3 Controller
+
+- Un'azione per endpoint, corpo di poche righe.
+- `[Authorize]` a livello di classe; restrizioni di ruolo sulle singole azioni con
+  `Roles.Admin` / `Roles.Technician` / `Roles.EndUser`.
+- `[AllowAnonymous]` solo su login e registrazione.
+- Nessun `try/catch`: le eccezioni diventano `ProblemDetails` nel middleware.
+- Status code coerenti: `Ok`, `CreatedAtAction`, `NoContent`.
+
+### 7.4 Registrazione
+
+Tutto viene scoperto per assembly scanning (`AddApplication`, `AddInfrastructure`).
+**Non** registrare manualmente handler o validatori.
+
+### 7.5 Procedura completa per un nuovo endpoint
+
+1. Se serve una nuova regola, aggiungi un metodo/validazione nell'entità di dominio e i
+   relativi test.
+2. Crea command/query + validator + handler nella cartella dell'area.
+3. Aggiungi o estendi il DTO e il mapping.
+4. Aggiungi l'azione nel controller (o un nuovo controller se è un'area nuova).
+5. Se cambia lo schema, crea la migrazione e verifica l'aggiornamento del database.
+6. Aggiungi i test di dominio/validator.
+7. Aggiorna `README.md` e `Helpdesk.Api.http` se l'endpoint è visibile all'utente.
+8. Build, test, format, smoke test con Swagger.
+9. Un commit logico con messaggio Conventional Commits.
+
+---
+
+## 8. Regole di dominio
+
+### Ticket
+
+- Costruttore privato per EF Core; creazione tramite `Ticket.Create(...)`.
+- Proprietà con setter privati: lo stato cambia solo tramite metodi.
+- `AssignTo` assegna il tecnico e porta `New` → `InProgress`.
+- `ChangeStatus`:
+  - è idempotente se lo stato non cambia;
+  - un ticket `Closed` non può essere modificato;
+  - `Resolved` e `Closed` richiedono note di risoluzione (esistenti o passate).
+- `AddComment` crea il commento e aggiorna l'attività.
+- Ogni interazione aggiorna `UpdatedAtUtc` e `LastActivityAtUtc` tramite `Touch`.
+- Il Worker usa `LastActivityAtUtc` per la chiusura automatica.
+
+Stati: `New`, `InProgress`, `WaitingForUser`, `Resolved`, `Closed`.
+Priorità: `Low`, `Medium`, `High`, `Critical`.
+
+### Asset
+
+- `AssetTag` normalizzato in maiuscolo e unico; anche `SerialNumber` è unico.
+- Creazione tramite `Asset.Create(...)`, stato iniziale `Available`.
+- `AssignTo` imposta `Assigned` e la data di assegnazione.
+- `Unassign`, `MarkUnderRepair`, `MarkAvailable`, `Retire` gestiscono le transizioni.
+- Un asset `Retired` non può essere assegnato, riparato o reso disponibile.
+
+Stati: `Available`, `Assigned`, `UnderRepair`, `Retired`.
+Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
+
+### Tempo ed errori
+
+- Il tempo arriva sempre da `IDateTimeProvider` (implementato da `DateTimeProvider`).
+  Domain e Application non chiamano `DateTimeOffset.UtcNow` direttamente; il valore `now`
+  viene passato ai metodi di dominio.
+- Le violazioni di regole di business lanciano `DomainException`.
+- Autenticazione mancante → `ForbiddenAccessException`; risorsa assente → `NotFoundException`.
+- I messaggi sono in italiano, chiari e rivolti all'utente finale.
+
+---
+
+## 9. Persistenza ed EF Core
+
+- `AppDbContext` estende `IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>` e
+  implementa `IApplicationDbContext`.
+- La configurazione va in classi `IEntityTypeConfiguration<T>` dentro
+  `Persistence/Configurations`; `OnModelCreating` si limita ad applicarle.
+- Enum salvati come stringa (`HasConversion<string>()`), con lunghezza massima.
+- Lunghezze, indici e unicità vanno dichiarati nella configurazione.
+- Le migrazioni sono generate con `dotnet ef` e **non vanno modificate a mano**.
+  Sono escluse dalle regole di stile in `.editorconfig`.
+- `DbInitializer` deve restare idempotente: migra, crea i ruoli mancanti, crea gli utenti
+  mancanti e inserisce asset/ticket solo se le tabelle sono vuote.
+- `AppDbContextFactory` serve a `dotnet ef` in design-time: non rimuoverlo.
+- La connection string è obbligatoria: `AddInfrastructure` fallisce subito se manca.
+
+---
+
+## 10. API
+
+- Rotte: `api/<risorsa>`, minuscolo, plurale.
+- `[ApiController]` + `[Route(...)]` sul controller.
+- Corpo delle richieste HTTP in `src/Helpdesk.Api/Contracts/Requests.cs` (record).
+- DTO di risposta in `Helpdesk.Application/<Area>/Dtos`.
+- Errori in formato RFC 7807 tramite `ExceptionHandlingMiddleware`; non gestire le
+  eccezioni nei controller.
+- Swagger è attivo solo in Development; lo schema Bearer permette il pulsante "Authorize".
+- `/health` è taggato `System`; il redirect `/` → `/swagger` è escluso dalla documentazione.
+- La policy CORS `Frontend` è permissiva per la demo: se si va in produzione va ristretta.
+- L'avviso "Failed to determine the https port for redirect" con il profilo `http` è noto e
+  innocuo.
+
+Autorizzazione:
+
+| Area | Regola |
+|---|---|
+| Registrazione | Anonima, crea solo `UtenteBase` |
+| Ruoli elevati | Solo un Admin autenticato può crearli |
+| Ticket | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
+| Asset | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
+| Dashboard | Admin/Tecnico |
+| Creazione asset | Solo Admin |
+| Assegnazioni e cambi stato | Admin/Tecnico |
+
+I controlli di visibilità vanno replicati negli handler (`TicketAccess`), non solo negli
+attributi del controller: le query sono raggiungibili anche da altri entry point.
+
+---
+
+## 11. Worker Service
+
+- `DailyMaintenanceWorker` è un `BackgroundService` con `PeriodicTimer`.
+- La logica vera sta in `MaintenanceRunner`, riusata anche da `--run-once`.
+- Ogni ciclo:
+  1. chiude i ticket inattivi da più di `Worker:InactiveTicketDays` (default 30), salvo
+     `DisableAutoClose`;
+  2. invia il riepilogo giornaliero una volta al giorno dopo `Worker:SummaryHourUtc`.
+- Un errore in un ciclo viene loggato e non deve fermare il servizio.
+- Il Worker non ha un utente HTTP: usa `SystemCurrentUserService`.
+- Riusa command e query CQRS; non scrivere SQL o accessi diretti al DbContext.
+- `ConsoleEmailService` scrive l'email nei log: non inviare email reali nei test.
+- Opzioni in `WorkerOptions` e `src/Helpdesk.Worker/appsettings.json`:
+  `InactiveTicketDays`, `SummaryHourUtc`, `SummaryRecipient`, `RunOnStartup`,
+  `CheckIntervalMinutes`, `DisableAutoClose`.
+
+---
+
+## 12. Test
+
+- Framework: xUnit; Moq disponibile ma da usare solo quando serve davvero.
+- Nomi nel formato `Metodo_Scenario_RisultatoAtteso`.
+- Test di dominio in `tests/Helpdesk.UnitTests/Domain/`.
+- Test di validatori/application in `tests/Helpdesk.UnitTests/Application/`.
+- Usa date fisse e deterministiche (es. `new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero)`).
+- Niente database, rete, file system o `Thread.Sleep` nei test unitari.
+- Ogni nuova regola di dominio o validator deve avere almeno un test.
+- Esegui sempre l'intera suite: attualmente 12 test, tutti verdi in Debug e Release.
+- La CI esegue restore, build Release e test su push/PR verso `main`.
+
+---
+
+## 13. Stile del codice
+
+`.editorconfig` è la fonte di verità. `dotnet format --verify-no-changes` deve essere pulito.
+
+- File UTF-8, newline finale, niente spazi a fine riga.
+- Indentazione: 4 spazi per C#, 2 per JSON/YAML/XML/csproj/sln/http.
+- Namespace file-scoped.
+- `Nullable` e `ImplicitUsings` abilitati.
+- `var` solo quando il tipo è ovvio dal lato destro.
+- Niente `this.` se non necessario.
+- Expression body solo per membri su una riga.
+- Classi `sealed` per default; `record` per DTO, command e query.
+- Primary constructor quando il costruttore è solo assegnazione di dipendenze.
+- Nomi: `PascalCase` per tipi e membri pubblici, `camelCase` per parametri e locali,
+  `_camelCase` per campi privati, `I` per le interfacce, suffisso `Async` per i metodi async.
+- `CancellationToken` come ultimo parametro e sempre propagato.
+- Commenti XML in inglese per membri pubblici non ovvi; messaggi utente e validazioni in italiano.
+- Niente `#region`, codice commentato o `TODO` senza contesto.
+- Non riformattare file non toccati nello stesso commit di una feature.
+
+---
+
+## 14. Git e commit
+
+- Branch di lavoro: `main`. Dopo ogni unità di lavoro: commit e `git push origin main`.
+- Formato **Conventional Commits**: `tipo(scope): descrizione`.
+  Tipi usati: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci`, `style`.
+  Esempi reali:
+  - `feat(api): expose REST endpoints with JWT security`
+  - `refactor(api): tag health endpoint and hide root redirect from Swagger`
+  - `docs: add README with architecture, setup and API reference`
+- Oggetto in inglese, imperativo, minuscolo dopo i due punti, entro ~72 caratteri.
+- Il corpo (se serve) spiega **perché**, non ripete il diff.
+- **Un commit = un'unità logica**. Non un commit per file, non un commit per riga.
+  Non mescolare refactor, feature e formattazione nello stesso commit.
+- **Nessuna attribuzione AI**: niente `Co-authored-by`, niente "generated by", niente
+  menzione di assistenti. La cronologia deve sembrare scritta da una persona.
+- Non riscrivere la storia già pubblicata e non fare force-push su `main`.
+- Tag e release solo se richiesti esplicitamente.
+- `.gitattributes`: LF nel repository, CRLF nel checkout Windows. Non cambiare i line
+  ending quando si modifica un file; l'avviso `LF will be replaced by CRLF` è normale.
+- Immagini e binari sono marcati `binary`: non convertirli.
+- Prima di chiudere: `git status` pulito e `main` allineato a `origin/main`.
+
+---
+
+## 15. Sicurezza
+
+- Mai committare connection string, chiavi JWT, password o token.
+  Usa user-secrets in locale e variabili d'ambiente in deploy.
+- I valori `CHANGE_ME` in `appsettings.json` sono placeholder: non sostituirli con segreti reali.
+- La chiave JWT HS256 deve essere lunga almeno 32 caratteri.
+- Non loggare token, password o dati sensibili.
+- Valida sempre l'input con FluentValidation e con le invarianti di dominio.
+- Non fidarti del client per ruoli, proprietario o stato: ricontrolla nell'handler.
+- La registrazione pubblica crea solo `UtenteBase`; i ruoli elevati richiedono un Admin.
+- Se un segreto finisce in un commit, consideralo compromesso e ruotalo.
+
+---
+
+## 16. Ambiente Windows: trappole note
+
+- `psql` non è nel PATH:
+  `C:\Program Files\PostgreSQL\18\bin\psql.exe`.
+- `psql -c` tende a perdere le virgolette doppie: per SQL complesso usa un file `.sql`
+  e `psql -f`.
+- `gh` non è nel PATH: `C:\Program Files\GitHub CLI\gh.exe`.
+- In PowerShell un comando nativo che scrive su stderr può restituire exit code 1 anche se
+  è andato a buon fine (es. `git push`): controlla l'output, non solo l'exit code.
+- La API usa la porta **5253**. Prima di riavviarla, libera la porta:
+  `Get-NetTCPConnection -LocalPort 5253 -State Listen`.
+- La console può mostrare le lettere accentate come `?` o `��`: i file sono UTF-8.
+  Verifica i byte (`C3 A8` = `è`) prima di "correggere" un'encoding inesistente.
+- I processi in background vanno fermati a fine lavoro; non lasciare API/Worker attivi.
+- I segreti sono per progetto: configurare sia `Helpdesk.Api` sia `Helpdesk.Worker`.
+
+---
+
+## 17. Definition of Done
+
+Prima di considerare concluso un task:
+
+- [ ] `dotnet build ITHelpdesk.sln -c Release` → 0 errori, 0 warning.
+- [ ] `dotnet test ITHelpdesk.sln -c Release` → tutti i test verdi.
+- [ ] `dotnet format ITHelpdesk.sln --verify-no-changes` → pulito.
+- [ ] Se cambia lo schema: migrazione creata e applicata; seed ancora idempotente.
+- [ ] Se cambia l'API: Swagger aggiornato, `Helpdesk.Api.http` e README aggiornati.
+- [ ] Smoke test manuale: login, endpoint principale con JWT, `--run-once` del Worker.
+- [ ] Nessun segreto, file generato o artefatto (`bin/`, `obj/`, `*.log`) nel commit.
+- [ ] Commit Conventional Commits, senza attribuzione AI, pushato su `origin/main`.
+- [ ] Working tree pulito.
+
+---
+
+## 18. Cosa non fare
+
+- Non violare la regola delle dipendenze per "far compilare".
+- Non mettere logica di business in controller, middleware o Worker.
+- Non usare `AppDbContext` nei controller o in Application.
+- Non modificare a mano migrazioni o snapshot generati.
+- Non aggiornare MediatR oltre 12.4.1.
+- Non aggiungere Docker, servizi a pagamento o dipendenze inutili.
+- Non committare `appsettings` con segreti reali.
+- Non cambiare i line ending o riformattare l'intero repository.
+- Non riscrivere la storia pubblicata né fare force-push su `main`.
+- Non aggiungere attribuzioni AI ai commit.
+- Non dichiarare "fatto" senza build, test e format verificati.
+
+---
+
+## 19. Idee future (solo se richieste)
+
+- Frontend Blazor WASM o React.
+- Refresh token e revoca.
+- Allegati ai ticket.
+- Audit log.
+- Test di integrazione con PostgreSQL reale.
+- Email reali con MailKit + provider gratuito.
+- Deploy gratuito (Render/Railway/Fly.io) con database gestito.
+
+Ogni voce va implementata come unità logica separata, con test e commit dedicato.
