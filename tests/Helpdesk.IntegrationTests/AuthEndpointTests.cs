@@ -2,7 +2,10 @@ using System.Net;
 using Helpdesk.Application.Auth.Commands.RegisterUser;
 using Helpdesk.Application.Auth.Dtos;
 using Helpdesk.Domain.Constants;
+using Helpdesk.Infrastructure.Persistence;
 using Helpdesk.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Helpdesk.IntegrationTests;
 
@@ -19,8 +22,96 @@ public sealed class AuthEndpointTests(IntegrationTestHost host)
         var auth = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
 
         Assert.False(string.IsNullOrWhiteSpace(auth.Token));
+        Assert.False(string.IsNullOrWhiteSpace(auth.RefreshToken));
+        Assert.True(auth.RefreshTokenExpiresAtUtc > DateTimeOffset.UtcNow);
         Assert.Contains(Roles.Admin, auth.User.Roles);
         Assert.Equal("admin@helpdesk.local", auth.User.Email);
+    }
+
+    [Fact]
+    public async Task Refresh_WithValidToken_RotatesAndRejectsReuse()
+    {
+        using var client = host.Factory.CreateClient();
+        var auth = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
+
+        var refreshResponse = await client.RefreshTokenAsync(auth.RefreshToken);
+
+        Assert.Equal(HttpStatusCode.OK, refreshResponse.StatusCode);
+        var refreshed = await refreshResponse.ReadAsync<AuthResponseDto>();
+        Assert.NotEqual(auth.RefreshToken, refreshed.RefreshToken);
+
+        var profileResponse = await client.SendJsonAsync(HttpMethod.Get, "/api/auth/me", null, refreshed.Token);
+        Assert.Equal(HttpStatusCode.OK, profileResponse.StatusCode);
+
+        var reuseResponse = await client.RefreshTokenAsync(auth.RefreshToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, reuseResponse.StatusCode);
+
+        var newTokenResponse = await client.RefreshTokenAsync(refreshed.RefreshToken);
+        Assert.Equal(HttpStatusCode.OK, newTokenResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_RevokesOnlyCurrentDevice()
+    {
+        using var client = host.Factory.CreateClient();
+        var firstDevice = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
+        var secondDevice = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
+
+        var logoutResponse = await client.LogoutAsync(firstDevice.RefreshToken);
+        Assert.Equal(HttpStatusCode.NoContent, logoutResponse.StatusCode);
+
+        var firstRefresh = await client.RefreshTokenAsync(firstDevice.RefreshToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, firstRefresh.StatusCode);
+
+        var secondRefresh = await client.RefreshTokenAsync(secondDevice.RefreshToken);
+        Assert.Equal(HttpStatusCode.OK, secondRefresh.StatusCode);
+    }
+
+    [Fact]
+    public async Task Refresh_WithUnknownToken_ReturnsUnauthorized()
+    {
+        using var client = host.Factory.CreateClient();
+
+        var response = await client.RefreshTokenAsync(Guid.NewGuid().ToString("N"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Refresh_WithEmptyToken_ReturnsBadRequest()
+    {
+        using var client = host.Factory.CreateClient();
+
+        var response = await client.RefreshTokenAsync(string.Empty);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Refresh_StoresOnlyHashAndRejectsExpiredToken()
+    {
+        using var client = host.Factory.CreateClient();
+        var auth = await client.RegisterAsync(NewEmail(), NewUserPassword);
+
+        await using (var scope = host.Factory.Services.CreateAsyncScope())
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var storedToken = Assert.Single(await dbContext.RefreshTokens
+                .Where(token => token.UserId == auth.User.Id)
+                .ToListAsync());
+
+            Assert.NotEqual(auth.RefreshToken, storedToken.TokenHash);
+            Assert.Equal(64, storedToken.TokenHash.Length);
+
+            await dbContext.RefreshTokens
+                .Where(token => token.UserId == auth.User.Id)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(token => token.ExpiresAtUtc, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        }
+
+        var response = await client.RefreshTokenAsync(auth.RefreshToken);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]

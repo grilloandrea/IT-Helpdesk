@@ -1,8 +1,14 @@
+using System.Security.Cryptography;
+using System.Text;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Application.Common.Models;
+using Helpdesk.Domain.Entities;
 using Helpdesk.Infrastructure.Identity;
+using Helpdesk.Infrastructure.Persistence;
+using Helpdesk.Infrastructure.Security;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Helpdesk.Infrastructure.Services;
 
@@ -14,9 +20,14 @@ namespace Helpdesk.Infrastructure.Services;
 public sealed class IdentityService(
     UserManager<ApplicationUser> userManager,
     RoleManager<IdentityRole<Guid>> roleManager,
-    IJwtTokenService jwtTokenService)
+    IJwtTokenService jwtTokenService,
+    AppDbContext dbContext,
+    IOptions<JwtSettings> jwtSettings,
+    IDateTimeProvider clock)
     : IIdentityService, IUserDirectory
 {
+    private const int RefreshTokenBytes = 64;
+
     public async Task<AuthResult> RegisterAsync(RegisterUserRequest request, CancellationToken cancellationToken = default)
     {
         var existing = await userManager.FindByEmailAsync(request.Email);
@@ -33,7 +44,7 @@ public sealed class IdentityService(
             FirstName = request.FirstName.Trim(),
             LastName = request.LastName.Trim(),
             Department = request.Department.Trim(),
-            CreatedAtUtc = DateTimeOffset.UtcNow
+            CreatedAtUtc = clock.UtcNow
         };
 
         var createResult = await userManager.CreateAsync(user, request.Password);
@@ -53,10 +64,7 @@ public sealed class IdentityService(
             return AuthResult.Failure(roleResult.Errors.Select(e => e.Description).ToArray());
         }
 
-        var info = await ToUserInfoAsync(user);
-        var (token, expiresAt) = jwtTokenService.CreateToken(info);
-
-        return AuthResult.Success(token, expiresAt, info);
+        return await CreateAuthResultAsync(user, cancellationToken);
     }
 
     public async Task<AuthResult> LoginAsync(string email, string password, CancellationToken cancellationToken = default)
@@ -67,10 +75,91 @@ public sealed class IdentityService(
             return AuthResult.Failure("Email o password non corretti.");
         }
 
-        var info = await ToUserInfoAsync(user);
-        var (token, expiresAt) = jwtTokenService.CreateToken(info);
+        return await CreateAuthResultAsync(user, cancellationToken);
+    }
 
-        return AuthResult.Success(token, expiresAt, info);
+    public async Task<AuthResult> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            return AuthResult.Failure("Refresh token non valido o scaduto.");
+        }
+
+        var now = clock.UtcNow;
+        var tokenHash = HashToken(refreshToken);
+
+        var existing = await dbContext.RefreshTokens
+            .AsNoTracking()
+            .FirstOrDefaultAsync(token => token.TokenHash == tokenHash, cancellationToken);
+
+        if (existing is null || !existing.IsActive(now))
+        {
+            return AuthResult.Failure("Refresh token non valido o scaduto.");
+        }
+
+        var user = await userManager.FindByIdAsync(existing.UserId.ToString());
+        if (user is null)
+        {
+            return AuthResult.Failure("Refresh token non valido o scaduto.");
+        }
+
+        var info = await ToUserInfoAsync(user);
+        var replacement = CreateRefreshTokenSecret(now);
+
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+        // Conditional update makes a concurrent reuse of the same token lose:
+        // only one request can move the row from active to revoked.
+        var updated = await dbContext.RefreshTokens
+            .Where(token => token.Id == existing.Id
+                && token.RevokedAtUtc == null
+                && token.ExpiresAtUtc > now)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(token => token.RevokedAtUtc, now)
+                    .SetProperty(token => token.ReplacedByTokenHash, replacement.TokenHash),
+                cancellationToken);
+
+        if (updated != 1)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return AuthResult.Failure("Refresh token non valido o scaduto.");
+        }
+
+        dbContext.RefreshTokens.Add(RefreshToken.Create(
+            existing.UserId,
+            replacement.TokenHash,
+            replacement.ExpiresAtUtc,
+            now));
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        var (token, expiresAtUtc) = jwtTokenService.CreateToken(info);
+
+        return AuthResult.Success(
+            token,
+            expiresAtUtc,
+            replacement.Token,
+            replacement.ExpiresAtUtc,
+            info);
+    }
+
+    public async Task LogoutAsync(string refreshToken, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(refreshToken))
+        {
+            return;
+        }
+
+        var now = clock.UtcNow;
+        var tokenHash = HashToken(refreshToken);
+
+        await dbContext.RefreshTokens
+            .Where(token => token.TokenHash == tokenHash && token.RevokedAtUtc == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(token => token.RevokedAtUtc, now),
+                cancellationToken);
     }
 
     public async Task<UserInfo?> GetUserAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -117,6 +206,46 @@ public sealed class IdentityService(
         return result;
     }
 
+    private async Task<AuthResult> CreateAuthResultAsync(ApplicationUser user, CancellationToken cancellationToken)
+    {
+        var now = clock.UtcNow;
+        var info = await ToUserInfoAsync(user);
+        var (token, expiresAtUtc) = jwtTokenService.CreateToken(info);
+        var refreshToken = CreateRefreshTokenSecret(now);
+
+        dbContext.RefreshTokens.Add(RefreshToken.Create(
+            user.Id,
+            refreshToken.TokenHash,
+            refreshToken.ExpiresAtUtc,
+            now));
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return AuthResult.Success(
+            token,
+            expiresAtUtc,
+            refreshToken.Token,
+            refreshToken.ExpiresAtUtc,
+            info);
+    }
+
+    private RefreshTokenSecret CreateRefreshTokenSecret(DateTimeOffset now)
+    {
+        var expiryDays = jwtSettings.Value.RefreshTokenExpiryDays;
+        if (expiryDays <= 0)
+        {
+            throw new InvalidOperationException("Jwt:RefreshTokenExpiryDays deve essere maggiore di zero.");
+        }
+
+        var rawToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(RefreshTokenBytes));
+        var tokenHash = HashToken(rawToken);
+
+        return new RefreshTokenSecret(rawToken, tokenHash, now.AddDays(expiryDays));
+    }
+
+    private static string HashToken(string rawToken)
+        => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
+
     private async Task<UserInfo> ToUserInfoAsync(ApplicationUser user)
     {
         var roles = await userManager.GetRolesAsync(user);
@@ -129,4 +258,9 @@ public sealed class IdentityService(
             user.Department,
             roles.ToList());
     }
+
+    private sealed record RefreshTokenSecret(
+        string Token,
+        string TokenHash,
+        DateTimeOffset ExpiresAtUtc);
 }

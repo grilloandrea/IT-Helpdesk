@@ -156,7 +156,9 @@ Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket i
 | Metodo | Endpoint | Ruoli | Descrizione |
 |---|---|---|---|
 | POST | `/api/auth/register` | Anonimo | Registra un `UtenteBase` |
-| POST | `/api/auth/login` | Anonimo | Login, restituisce JWT |
+| POST | `/api/auth/login` | Anonimo | Login, restituisce JWT e refresh token |
+| POST | `/api/auth/refresh` | Anonimo | Ruota il refresh token e restituisce una nuova coppia |
+| POST | `/api/auth/logout` | Anonimo | Revoca il refresh token corrente |
 | GET | `/api/auth/me` | Autenticato | Profilo corrente |
 | GET | `/api/tickets` | Tutti | Lista ticket (filtri: `status`, `priority`, `assignedToMe`, `search`) |
 | GET | `/api/tickets/{id}` | Tutti | Dettaglio + commenti |
@@ -174,6 +176,25 @@ Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket i
 | GET | `/api/dashboard/summary` | Admin, Tecnico | KPI aggregati |
 
 Esempi pronti in `src/Helpdesk.Api/Helpdesk.Api.http`.
+
+### Flusso di autenticazione
+
+Login e registrazione restituiscono:
+
+```json
+{
+  "token": "access token JWT",
+  "expiresAtUtc": "2026-11-30T20:00:00Z",
+  "refreshToken": "token opaco",
+  "refreshTokenExpiresAtUtc": "2026-12-14T20:00:00Z",
+  "user": {}
+}
+```
+
+Il refresh token è monouso: ogni chiamata a `/api/auth/refresh` revoca il token usato e
+restituisce una nuova coppia. Il logout revoca soltanto il token inviato, quindi gli altri
+dispositivi restano autenticati. La durata si configura con `Jwt:RefreshTokenExpiryDays`
+(default 14 giorni).
 
 ---
 
@@ -246,7 +267,7 @@ I test unitari non richiedono database, rete o file system:
 dotnet test ITHelpdesk.sln -c Release
 ```
 
-Copertura: regole di dominio (`Ticket`, `Asset`) e validatori FluentValidation.
+Copertura: regole di dominio (`Ticket`, `Asset`, `RefreshToken`) e validatori FluentValidation.
 
 ### Test di integrazione
 
@@ -273,7 +294,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **12 test unitari + 18 test di integrazione**, tutti verdi.
+Stato attuale: **16 test unitari + 23 test di integrazione**, tutti verdi.
 
 ---
 
@@ -290,12 +311,16 @@ dotnet ef database update --project src/Helpdesk.Infrastructure
 dotnet ef migrations script --project src/Helpdesk.Infrastructure --output migrations.sql
 ```
 
+La migrazione `AddRefreshTokens` crea la tabella `RefreshTokens` usata per conservare
+gli hash, le scadenze e le revoche dei refresh token.
+
 ---
 
 ## Scelte di sicurezza
 
 - Password hashata da ASP.NET Core Identity (PBKDF2), mai salvata in chiaro.
 - JWT HS256 con issuer/audience/scadenza validati; chiave configurabile (in produzione usare user-secrets o variabili d'ambiente).
+- Refresh token opachi, salvati solo come hash SHA-256, con rotazione obbligatoria, scadenza e revoca per singolo dispositivo.
 - Autorizzazione per ruolo con `[Authorize(Roles = ...)]`.
 - Un `UtenteBase` vede solo i propri ticket e i propri asset; un Tecnico vede la coda; un Admin vede tutto.
 - Connection string fuori dal repository tramite user-secrets.
@@ -305,7 +330,6 @@ dotnet ef migrations script --project src/Helpdesk.Infrastructure --output migra
 ## Prossimi passi (idee per il portfolio)
 
 - Frontend Blazor WASM o React per consumare le API.
-- Refresh token e revoca.
 - Allegati ai ticket (file storage).
 - Audit log delle modifiche.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.

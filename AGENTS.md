@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -120,6 +120,7 @@ dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Po
 
 Migrazioni e seed vengono applicati automaticamente all'avvio di API e Worker
 (`DbInitializer.InitializeAsync`), quindi il primo avvio crea schema e dati demo.
+La durata dei refresh token si configura con `Jwt:RefreshTokenExpiryDays` (default 14).
 
 Utenti demo creati dal seed:
 
@@ -168,7 +169,7 @@ src/
 ├── Helpdesk.Domain/
 │   ├── Common/Entity.cs                 # Id Guid generato in memoria
 │   ├── Constants/Roles.cs               # Admin, Tecnico, UtenteBase (unica fonte)
-│   ├── Entities/                        # Ticket, TicketComment, Asset
+│   ├── Entities/                        # Ticket, TicketComment, Asset, RefreshToken
 │   ├── Enums/                           # stati, priorità, categorie
 │   └── Exceptions/DomainException.cs
 ├── Helpdesk.Application/
@@ -185,6 +186,7 @@ src/
 │   ├── Persistence/Configurations/      # IEntityTypeConfiguration per entità
 │   ├── Persistence/Migrations/          # generate, non modificare a mano
 │   ├── Persistence/DbInitializer.cs     # migrate + seed idempotente
+│   ├── Persistence/Configurations/RefreshTokenConfiguration.cs
 │   ├── Identity/ApplicationUser.cs
 │   ├── Security/                        # JwtSettings, JwtTokenService
 │   ├── Services/                        # IdentityService, ConsoleEmailService, DateTimeProvider
@@ -300,6 +302,9 @@ Tutto viene scoperto per assembly scanning (`AddApplication`, `AddInfrastructure
 - Costruttore privato per EF Core; creazione tramite `Ticket.Create(...)`.
 - Proprietà con setter privati: lo stato cambia solo tramite metodi.
 - `AssignTo` assegna il tecnico e porta `New` → `InProgress`.
+- `RefreshToken` contiene solo l'hash SHA-256 del token opaco, scadenza, revoca e hash
+  del token sostitutivo. `IsActive` richiede non revocato e non scaduto; `Revoke` è
+  idempotente.
 - `ChangeStatus`:
   - è idempotente se lo stato non cambia;
   - un ticket `Closed` non può essere modificato;
@@ -341,6 +346,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   `Persistence/Configurations`; `OnModelCreating` si limita ad applicarle.
 - Enum salvati come stringa (`HasConversion<string>()`), con lunghezza massima.
 - Lunghezze, indici e unicità vanno dichiarati nella configurazione.
+- `RefreshTokens` conserva `UserId`, hash SHA-256 (unico), date di creazione/scadenza,
+  revoca e hash del token sostitutivo. Il valore opaco restituito al client non viene
+  mai salvato in chiaro. La migrazione `AddRefreshTokens` crea la tabella omonima.
 - Le migrazioni sono generate con `dotnet ef` e **non vanno modificate a mano**.
   Sono escluse dalle regole di stile in `.editorconfig`.
 - `DbInitializer` deve restare idempotente: migra, crea i ruoli mancanti, crea gli utenti
@@ -359,6 +367,10 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - Errori in formato RFC 7807 tramite `ExceptionHandlingMiddleware`; non gestire le
   eccezioni nei controller.
 - Swagger è attivo solo in Development; lo schema Bearer permette il pulsante "Authorize".
+- Login e registrazione restituiscono access token, refresh token e relative scadenze.
+- `POST /api/auth/refresh` è anonimo, ruota il refresh token e rifiuta token scaduti,
+  revocati o già usati.
+- `POST /api/auth/logout` è anonimo e revoca solo il refresh token corrente.
 - `/health` è taggato `System`; il redirect `/` → `/swagger` è escluso dalla documentazione.
 - La policy CORS `Frontend` è permissiva per la demo: se si va in produzione va ristretta.
 - L'avviso "Failed to determine the https port for redirect" con il profilo `http` è noto e
@@ -369,6 +381,7 @@ Autorizzazione:
 | Area | Regola |
 |---|---|
 | Registrazione | Anonima, crea solo `UtenteBase` |
+| Refresh / Logout | Anonimi, autenticati dal refresh token opaco |
 | Ruoli elevati | Solo un Admin autenticato può crearli |
 | Ticket | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
 | Asset | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
@@ -410,7 +423,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Usa date fisse e deterministiche (es. `new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero)`).
 - Niente database, rete, file system o `Thread.Sleep` nei test unitari.
 - Ogni nuova regola di dominio o validator deve avere almeno un test.
-- Esegui sempre l'intera suite unitaria: attualmente 12 test, tutti verdi in Debug e Release.
+- Esegui sempre l'intera suite unitaria: attualmente 16 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -421,15 +434,15 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - `HELPDESK_INTEGRATION_CONNECTION` deve contenere il nome del database di test; il codice
   rifiuta nomi che non contengono `integration` o che puntano a `helpdesk`.
 - All'avvio la fixture ricrea lo schema `public`, applica le migrazioni e carica il seed demo.
-- I test API coprono health check, autenticazione, visibilità ticket/asset per ruolo,
-  flusso ticket e principali errori HTTP.
+- I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
+  token, visibilità ticket/asset per ruolo, flusso ticket e principali errori HTTP.
 - Comandi dedicati:
   `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
   e `dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`.
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **12 test unitari + 18 test di integrazione**, tutti verdi.
+- Stato attuale: **16 test unitari + 23 test di integrazione**, tutti verdi.
 - La CI esistente resta volutamente limitata ai test unitari. L'esecuzione automatica
   dei test di integrazione richiede un servizio PostgreSQL e va trattata come job separato.
 
@@ -487,6 +500,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   Usa user-secrets in locale e variabili d'ambiente in deploy.
 - I valori `CHANGE_ME` in `appsettings.json` sono placeholder: non sostituirli con segreti reali.
 - La chiave JWT HS256 deve essere lunga almeno 32 caratteri.
+- I refresh token devono essere casuali, opachi, monouso e salvati solo come hash.
+- La rotazione deve essere atomica: un token già revocato o scaduto non può generare
+  una nuova coppia. Il logout revoca solo il token corrente, non gli altri dispositivi.
 - Non loggare token, password o dati sensibili.
 - Valida sempre l'input con FluentValidation e con le invarianti di dominio.
 - Non fidarti del client per ruoli, proprietario o stato: ricontrolla nell'handler.
@@ -550,7 +566,6 @@ Prima di considerare concluso un task:
 ## 19. Idee future (solo se richieste)
 
 - Frontend Blazor WASM o React.
-- Refresh token e revoca.
 - Allegati ai ticket.
 - Audit log.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.

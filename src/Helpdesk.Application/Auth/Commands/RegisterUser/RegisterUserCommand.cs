@@ -73,12 +73,22 @@ public sealed class RegisterUserCommandHandler(
                 role),
             cancellationToken);
 
-        if (!result.Succeeded || result.User is null || result.Token is null || result.ExpiresAtUtc is null)
+        if (!result.Succeeded
+            || result.User is null
+            || result.Token is null
+            || result.ExpiresAtUtc is null
+            || result.RefreshToken is null
+            || result.RefreshTokenExpiresAtUtc is null)
         {
             throw new ValidationException(
                 result.Errors.Select(error => new FluentValidation.Results.ValidationFailure("Registration", error)));
         }
 
-        return new AuthResponseDto(result.Token, result.ExpiresAtUtc.Value, UserDto.From(result.User));
+        return new AuthResponseDto(
+            result.Token,
+            result.ExpiresAtUtc.Value,
+            result.RefreshToken,
+            result.RefreshTokenExpiresAtUtc.Value,
+            UserDto.From(result.User));
     }
 }

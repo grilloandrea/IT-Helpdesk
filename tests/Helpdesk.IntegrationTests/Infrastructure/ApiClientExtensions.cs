@@ -37,6 +37,22 @@ internal static class ApiClientExtensions
         return await ReadAsync<AuthResponseDto>(response);
     }
 
+    public static Task<HttpResponseMessage> RefreshTokenAsync(
+        this HttpClient client,
+        string refreshToken)
+        => client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/auth/refresh",
+            new { refreshToken });
+
+    public static Task<HttpResponseMessage> LogoutAsync(
+        this HttpClient client,
+        string refreshToken)
+        => client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/auth/logout",
+            new { refreshToken });
+
     public static async Task<HttpResponseMessage> SendJsonAsync(
         this HttpClient client,
         HttpMethod method,

@@ -2,6 +2,7 @@
 @AdminToken = INCOLLA_QUI_IL_TOKEN_ADMIN
 @TechToken = INCOLLA_QUI_IL_TOKEN_TECNICO
 @UserToken = INCOLLA_QUI_IL_TOKEN_UTENTE
+@RefreshToken = INCOLLA_QUI_IL_REFRESH_TOKEN
 
 ### Health check
 GET {{Helpdesk_Host}}/health
@@ -31,6 +32,22 @@ Content-Type: application/json
 {
   "email": "utente@helpdesk.local",
   "password": "Utente123!"
+}
+
+### Rinnova la coppia di token (il vecchio refresh token viene revocato)
+POST {{Helpdesk_Host}}/api/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{RefreshToken}}"
+}
+
+### Logout: revoca il refresh token corrente
+POST {{Helpdesk_Host}}/api/auth/logout
+Content-Type: application/json
+
+{
+  "refreshToken": "{{RefreshToken}}"
 }
 
 ### Profilo corrente
