@@ -1,0 +1,110 @@
+@page "/account"
+@attribute [Authorize]
+@inject HelpdeskApiClient HelpdeskApiClient
+@inject AuthService AuthService
+@inject NavigationManager Navigation
+
+<PageTitle>Profilo</PageTitle>
+
+@if (_loading)
+{
+    <LoadingPanel Text="Caricamento profilo..." />
+}
+else if (!string.IsNullOrWhiteSpace(_error))
+{
+    <PageMessage Title="Profilo non disponibile" Message="@_error">
+        <button type="button" class="btn btn-primary" @onclick="LoadAsync">Riprova</button>
+        <a class="btn btn-ghost" href="/">Torna alla home</a>
+    </PageMessage>
+}
+else if (_profile is not null)
+{
+    <section class="page">
+        <header class="page-header">
+            <div>
+                <span class="eyebrow">Sessione autenticata</span>
+                <h1>@_profile.FullName</h1>
+                <p>@_profile.Email · @_profile.Department</p>
+            </div>
+            <div class="page-actions">
+                <a class="btn btn-ghost" href="/">Home</a>
+                <a class="btn btn-ghost" href="/tickets">Ticket (prossimamente)</a>
+            </div>
+        </header>
+
+        <div class="profile-grid">
+            <article class="card">
+                <h2>Ruoli</h2>
+                <div class="badge-list">
+                    @foreach (var role in _profile.Roles)
+                    {
+                        <span class="badge">@role</span>
+                    }
+                </div>
+                <p class="muted small">
+                    Questi ruoli controllano solo la navigazione. Il server verifica
+                    nuovamente autorizzazioni e visibilità a ogni richiesta.
+                </p>
+            </article>
+
+            <article class="card">
+                <h2>Sessione</h2>
+                @if (_session is not null)
+                {
+                    <dl class="session-list">
+                        <dt>Access token</dt>
+                        <dd>scade @_session.AccessTokenExpiresAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</dd>
+                        <dt>Refresh token</dt>
+                        <dd>scade @_session.RefreshTokenExpiresAtUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</dd>
+                    </dl>
+                }
+                else
+                {
+                    <p class="muted">Informazioni di sessione non disponibili.</p>
+                }
+                <p class="muted small">
+                    I token sono conservati in sessionStorage e non vengono mostrati
+                    né registrati nei log.
+                </p>
+            </article>
+        </div>
+    </section>
+}
+
+@code {
+    private UserProfile? _profile;
+    private SessionInfo? _session;
+    private bool _loading = true;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+
+        try
+        {
+            _profile = await HelpdeskApiClient.GetCurrentUserAsync();
+            _session = await AuthService.GetSessionInfoAsync();
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            await AuthService.ClearSessionAsync();
+            Navigation.NavigateTo("/login?expired=true", replace: true);
+        }
+        catch (HttpRequestException)
+        {
+            _error = "Impossibile contattare l'API. Verifica che sia avviata e riprova.";
+        }
+        catch (OperationCanceledException)
+        {
+            _error = "La richiesta è scaduta. Riprova.";
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

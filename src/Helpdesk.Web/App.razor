@@ -1,0 +1,49 @@
+@inject AuthService AuthService
+
+@if (!_initialized)
+{
+    <div class="boot-screen">
+        <div class="spinner"></div>
+        <p>Caricamento sessione...</p>
+    </div>
+}
+else
+{
+    <CascadingAuthenticationState>
+        <Router AppAssembly="@typeof(App).Assembly">
+            <Found Context="routeData">
+                <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
+                    <NotAuthorized>
+                        @if (context.User.Identity?.IsAuthenticated == true)
+                        {
+                            <PageMessage Title="Accesso negato"
+                                         Message="Il tuo ruolo non consente di aprire questa pagina. Il server applicherà comunque i propri controlli." />
+                        }
+                        else
+                        {
+                            <RedirectToLogin />
+                        }
+                    </NotAuthorized>
+                    <Authorizing>
+                        <LoadingPanel Text="Verifica autorizzazione..." />
+                    </Authorizing>
+                </AuthorizeRouteView>
+                <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+            </Found>
+            <NotFound>
+                <PageMessage Title="Pagina non trovata"
+                             Message="La pagina richiesta non esiste o è stata spostata." />
+            </NotFound>
+        </Router>
+    </CascadingAuthenticationState>
+}
+
+@code {
+    private bool _initialized;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await AuthService.InitializeAsync();
+        _initialized = true;
+    }
+}

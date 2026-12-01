@@ -1,0 +1,97 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@inject AuthService AuthService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager Navigation
+
+<PageTitle>Accedi</PageTitle>
+
+<section class="auth-layout">
+    <div class="auth-card">
+        <span class="eyebrow">Accesso</span>
+        <h1>Bentornato</h1>
+        <p class="muted">Accedi con un account demo per aprire la shell autenticata.</p>
+
+        @if (Expired)
+        {
+            <div class="alert alert-warning" role="status">
+                La sessione è scaduta. Effettua di nuovo l'accesso.
+            </div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="alert alert-error" role="alert">@_error</div>
+        }
+
+        <EditForm Model="_model" OnValidSubmit="SubmitAsync">
+            <DataAnnotationsValidator />
+
+            <div class="form-field">
+                <label for="email">Email</label>
+                <InputText id="email" @bind-Value="_model.Email" type="email" autocomplete="username" />
+                <ValidationMessage For="() => _model.Email" />
+            </div>
+
+            <div class="form-field">
+                <label for="password">Password</label>
+                <InputText id="password" @bind-Value="_model.Password" type="password" autocomplete="current-password" />
+                <ValidationMessage For="() => _model.Password" />
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block" disabled="@_loading">
+                @(_loading ? "Accesso in corso..." : "Accedi")
+            </button>
+        </EditForm>
+
+        <p class="muted small">
+            Credenziali demo: consulta il README del repository. Non usare account reali
+            in questa demo.
+        </p>
+    </div>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromQuery(Name = "expired")]
+    public bool Expired { get; set; }
+
+    private readonly LoginModel _model = new();
+    private bool _loading;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true)
+        {
+            Navigation.NavigateTo("/account");
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        _loading = true;
+        _error = null;
+
+        var result = await AuthService.LoginAsync(_model.Email.Trim(), _model.Password);
+
+        if (!result.Succeeded)
+        {
+            _error = result.Error ?? "Accesso non riuscito.";
+            _loading = false;
+            return;
+        }
+
+        Navigation.NavigateTo(NormalizeReturnUrl(ReturnUrl));
+    }
+
+    private static string NormalizeReturnUrl(string? returnUrl)
+        => !string.IsNullOrWhiteSpace(returnUrl)
+            && returnUrl.StartsWith('/')
+            && !returnUrl.StartsWith("//", StringComparison.Ordinal)
+                ? returnUrl
+                : "/account";
+}

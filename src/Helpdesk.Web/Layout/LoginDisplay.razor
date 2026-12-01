@@ -1,0 +1,37 @@
+@inject AuthService AuthService
+@inject NavigationManager Navigation
+
+<AuthorizeView>
+    <Authorized>
+        <div class="user-area">
+            <span class="user-chip" title="@context.User.Identity?.Name">
+                @context.User.Identity?.Name
+            </span>
+            <button type="button" class="btn btn-ghost" @onclick="LogoutAsync" disabled="@_loggingOut">
+                @(_loggingOut ? "Uscita..." : "Esci")
+            </button>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <a class="btn btn-primary btn-small" href="/login">Accedi</a>
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    private bool _loggingOut;
+
+    private async Task LogoutAsync()
+    {
+        _loggingOut = true;
+
+        try
+        {
+            await AuthService.LogoutAsync();
+            Navigation.NavigateTo("/");
+        }
+        finally
+        {
+            _loggingOut = false;
+        }
+    }
+}

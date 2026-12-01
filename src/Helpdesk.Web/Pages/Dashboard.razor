@@ -1,0 +1,8 @@
+@page "/dashboard"
+@attribute [Authorize(Roles = "Admin,Tecnico")]
+
+<PageTitle>Dashboard</PageTitle>
+
+<PagePlaceholder Title="Dashboard"
+                 Description="KPI e riepiloghi saranno collegati alla query dashboard già esposta dalle API."
+                 Message="La dashboard completa sarà implementata nello step successivo. Questo collegamento è visibile solo ai ruoli Admin e Tecnico." />

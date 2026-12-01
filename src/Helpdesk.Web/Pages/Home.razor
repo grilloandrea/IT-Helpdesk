@@ -1,0 +1,71 @@
+@page "/"
+
+<PageTitle>IT Helpdesk</PageTitle>
+
+<section class="hero">
+    <div class="hero-copy">
+        <span class="eyebrow">Portfolio · .NET 10</span>
+        <h1>IT Helpdesk &amp; Asset Ticketing</h1>
+        <p>
+            Shell Blazor WebAssembly con autenticazione JWT, profilo utente e navigazione
+            basata sui ruoli. Le pagine operative di ticket, asset e dashboard saranno
+            aggiunte negli step successivi.
+        </p>
+
+        <AuthorizeView>
+            <Authorized>
+                <div class="hero-actions">
+                    <a class="btn btn-primary" href="/account">Vai al profilo</a>
+                    <a class="btn btn-ghost" href="/tickets">Apri i ticket (prossimamente)</a>
+                </div>
+                <p class="muted">Sessione attiva come @context.User.Identity?.Name.</p>
+            </Authorized>
+            <NotAuthorized>
+                <div class="hero-actions">
+                    <a class="btn btn-primary" href="/login">Accedi</a>
+                    <span class="muted">Usa le credenziali demo documentate nel README.</span>
+                </div>
+            </NotAuthorized>
+        </AuthorizeView>
+    </div>
+
+    <div class="hero-panel">
+        <div class="status-row">
+            <span class="status-dot"></span>
+            <span>API configurata tramite appsettings</span>
+        </div>
+        <div class="status-row">
+            <span class="status-dot status-dot-muted"></span>
+            <span>Frontend Blazor WebAssembly</span>
+        </div>
+        <p class="muted">
+            Il client mostra i collegamenti in base al ruolo, ma ogni chiamata viene
+            autorizzata nuovamente dal server.
+        </p>
+    </div>
+</section>
+
+<section class="feature-grid">
+    <article class="card">
+        <span class="card-icon">TK</span>
+        <h2>Ticket</h2>
+        <p>Creazione, assegnazione, commenti e allegati saranno collegati alle API esistenti.</p>
+        <a class="text-link" href="/tickets">Pagina in arrivo</a>
+    </article>
+
+    <article class="card">
+        <span class="card-icon">AS</span>
+        <h2>Asset</h2>
+        <p>Inventario e assegnazioni: la shell è pronta, la pagina completa arriverà dopo.</p>
+        <a class="text-link" href="/assets">Pagina in arrivo</a>
+    </article>
+
+    <article class="card">
+        <span class="card-icon">AU</span>
+        <h2>Ruoli e audit</h2>
+        <p>Dashboard e audit restano visibili solo ai ruoli previsti, senza considerare il client come autorità.</p>
+        <AuthorizeView Roles="Admin,Tecnico">
+            <a class="text-link" href="/dashboard">Dashboard in arrivo</a>
+        </AuthorizeView>
+    </article>
+</section>

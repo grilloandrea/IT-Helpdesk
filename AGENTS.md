@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + shell Blazor WebAssembly con autenticazione + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -28,7 +28,8 @@ di business nei controller, niente dipendenze a pagamento.
 | Componente | Scelta |
 |---|---|
 | Runtime | .NET 10 LTS (`net10.0`) |
-| Web | ASP.NET Core Web API (controller) |
+| Web API | ASP.NET Core Web API (controller) |
+| Frontend | Blazor WebAssembly .NET 10 (`Helpdesk.Web`) |
 | CQRS | MediatR **12.4.1** (fissato) |
 | Validazione | FluentValidation 11.11.0 |
 | ORM | EF Core 10 + Npgsql.EntityFrameworkCore.PostgreSQL 10 |
@@ -43,6 +44,7 @@ Vincoli:
 
 - **Non aggiornare MediatR oltre la 12.4.1**: dalla 13 la licenza non è più Apache 2.0.
 - **Niente Docker** e niente servizi a pagamento.
+- Il frontend usa solo Blazor WebAssembly e CSS custom: niente librerie UI a pagamento.
 - MailKit è open source ed è usato solo per SMTP; Console resta il default per sviluppo e test.
 - Non introdurre pacchetti se il framework .NET copre già il caso.
 - Le versioni sono nei singoli `.csproj`: non esiste Central Package Management.
@@ -66,6 +68,9 @@ dotnet format whitespace ITHelpdesk.sln
 
 # API (Swagger su http://localhost:5253/swagger)
 dotnet run --project src/Helpdesk.Api --launch-profile http
+
+# Frontend Blazor WebAssembly (http://localhost:5254)
+dotnet run --project src/Helpdesk.Web --launch-profile http
 
 # Worker in loop
 dotnet run --project src/Helpdesk.Worker
@@ -140,6 +145,11 @@ dotnet user-secrets set "Email:Smtp:FromAddress" "helpdesk@example.invalid" --pr
 `UserName` e `Password` vanno impostati solo con credenziali proprie. In deploy usare
 variabili `Email__Smtp__*`. La configurazione completa è nel README.
 
+Il frontend usa `ApiBaseUrl` in `src/Helpdesk.Web/wwwroot/appsettings.json`. L'API accetta
+l'origine del frontend tramite `Cors:AllowedOrigins` (default `http://localhost:5254` in
+`src/Helpdesk.Api/appsettings.json`). Se cambi porta al frontend, aggiorna entrambi i file.
+I token del frontend sono in `sessionStorage`, mai nei log.
+
 Utenti demo creati dal seed:
 
 | Ruolo | Email | Password |
@@ -160,6 +170,7 @@ Helpdesk.Application     → Domain (+ MediatR, FluentValidation, astrazioni EF 
 Helpdesk.Infrastructure  → Application (implementa le interfacce)
 Helpdesk.Api             → Application + Infrastructure (composition root)
 Helpdesk.Worker          → Application + Infrastructure (composition root)
+Helpdesk.Web             → solo HTTP verso l'API; nessun riferimento a Domain/Application/Infrastructure
 Helpdesk.UnitTests       → Domain + Application + Infrastructure + Worker (test del runner)
 Helpdesk.IntegrationTests → Api (+ Application e Domain per i DTO usati nei test)
 ```
@@ -220,12 +231,21 @@ src/
 │   ├── Services/HttpContextCurrentUserService.cs
 │   ├── Program.cs                       # composition root + pipeline
 │   └── Helpdesk.Api.http                # esempi pronti per VS Code / Visual Studio
-└── Helpdesk.Worker/
-    ├── Program.cs                       # composition root + --run-once
-    ├── DailyMaintenanceWorker.cs        # loop BackgroundService
-    ├── Services/MaintenanceRunner.cs    # logica riusabile del ciclo
-    ├── Services/SystemCurrentUserService.cs
-    └── WorkerOptions.cs
+├── Helpdesk.Worker/
+│   ├── Program.cs                       # composition root + --run-once
+│   ├── DailyMaintenanceWorker.cs        # loop BackgroundService
+│   ├── Services/MaintenanceRunner.cs    # logica riusabile del ciclo
+│   ├── Services/SystemCurrentUserService.cs
+│   └── WorkerOptions.cs
+└── Helpdesk.Web/
+    ├── Program.cs                       # HttpClient, DI auth, base URL API
+    ├── App.razor                        # inizializzazione sessione + routing autorizzato
+    ├── Layout/                          # MainLayout, NavMenu, LoginDisplay
+    ├── Pages/                           # Home, Login, Account e segnaposto
+    ├── Shared/                          # loading, messaggi, redirect al login
+    ├── Services/                        # TokenStore, AuthService, client tipizzati
+    ├── Models/                          # contratti API e stato sessione
+    └── wwwroot/appsettings.json         # ApiBaseUrl (unica configurazione)
 
 tests/Helpdesk.UnitTests/
 ├── Domain/                              # regole di Ticket, TicketAttachment, Asset, RefreshToken, AuditEvent
@@ -442,6 +462,32 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - L'avviso "Failed to determine the https port for redirect" con il profilo `http` è noto e
   innocuo.
 
+### 10.1 Frontend Blazor WebAssembly
+
+- Progetto `src/Helpdesk.Web`, SDK `Microsoft.NET.Sdk.BlazorWebAssembly`, senza
+  riferimenti a Domain/Application/Infrastructure.
+- In questo step sono implementati solo shell, login, profilo, logout, sessione scaduta e
+  pagine segnaposto. Ticket, Asset, Dashboard e Audit completi arriveranno negli step
+  successivi.
+- `Program.cs` configura un `HttpClient` con `ApiBaseUrl` letto da
+  `wwwroot/appsettings.json`. I componenti non contengono URL API hardcoded.
+- `AuthApiClient` gestisce login/refresh/logout; `HelpdeskApiClient` gestisce le chiamate
+  autenticate, aggiunge il bearer e ritenta una volta dopo un refresh riuscito.
+- `TokenRefresher` serializza i refresh, salva la nuova coppia ruotata e cancella la
+  sessione se il refresh token è scaduto o rifiutato.
+- `TokenAuthenticationStateProvider` costruisce l'identità per la UI; non è una fonte di
+  autorizzazione. `[Authorize]`, `AuthorizeView` e i menu per ruolo sono solo esperienza
+  utente: il server ricontrolla sempre ruoli e visibilità.
+- I token sono conservati in `sessionStorage` (non `localStorage`), non vengono mostrati
+  nelle pagine e non vengono mai loggati. `sessionStorage` non protegge da XSS; per la
+  produzione la scelta raccomandata resta HttpOnly/Secure/SameSite cookie con BFF.
+- `App.razor` inizializza la sessione prima del routing, mostra il loading e gestisce la
+  scadenza con redirect a `/login?expired=true`.
+- CORS: la policy `Frontend` in `Program.cs` usa `Cors:AllowedOrigins`; default
+  `http://localhost:5254`. Swagger e client non browser non richiedono CORS.
+- Convenzioni: componenti in `Pages/`, `Layout/`, `Shared/`; servizi auth in `Services/`;
+  contratti API e stato sessione in `Models/`. Niente logica di dominio nel client.
+
 Autorizzazione:
 
 | Area | Regola |
@@ -517,15 +563,18 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
   token, visibilità ticket/asset per ruolo, flusso ticket, upload/elenco/download degli
   allegati, audit trail (eventi, filtri, paginazione, autorizzazioni, assenza di segreti),
-  autorizzazione per ruolo e principali errori HTTP. I test email sono unitari: la suite
-  di integrazione usa il provider Console e non invia email reali.
+  CORS (origine frontend ammessa e origine sconosciuta non ammessa), autorizzazione per
+  ruolo e principali errori HTTP. I test email sono unitari: la suite di integrazione usa
+  il provider Console e non invia email reali.
 - Comandi dedicati:
   `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
   e `dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`.
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **57 test unitari + 36 test di integrazione**, tutti verdi.
+- Stato attuale: **57 test unitari + 38 test di integrazione**, tutti verdi.
+- La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
+  frontend, che in questo step è verificato con smoke test manuale.
 - La CI esistente resta volutamente limitata ai test unitari. L'esecuzione automatica
   dei test di integrazione richiede un servizio PostgreSQL e va trattata come job separato.
 
@@ -595,6 +644,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   degli utenti; i metadati devono restare minimi e non sensibili.
 - Gli eventi di audit sono append-only: non aggiungere endpoint o comandi di modifica.
 - Le credenziali SMTP non vanno mai committate: usare user-secrets o variabili d'ambiente.
+- I token del frontend vanno in `sessionStorage`, mai in log o URL; il client non è una
+  fonte di autorizzazione. CORS deve restare limitato a `Cors:AllowedOrigins`.
 - Non loggare token, password SMTP, contenuto dei file o dati sensibili.
 - Valida sempre l'input con FluentValidation e con le invarianti di dominio.
 - Non fidarti del client per ruoli, proprietario o stato: ricontrolla nell'handler.
@@ -632,7 +683,8 @@ Prima di considerare concluso un task:
 - [ ] `dotnet format ITHelpdesk.sln --verify-no-changes` → pulito.
 - [ ] Se cambia lo schema: migrazione creata e applicata; seed ancora idempotente.
 - [ ] Se cambia l'API: Swagger aggiornato, `Helpdesk.Api.http` e README aggiornati.
-- [ ] Smoke test manuale: login, endpoint principale con JWT, `--run-once` del Worker.
+- [ ] Smoke test manuale: login, refresh, logout e pagina protetta del frontend;
+      endpoint principale con JWT; `--run-once` del Worker quando toccato.
 - [ ] Nessun segreto, file generato o artefatto (`bin/`, `obj/`, `*.log`) nel commit.
 - [ ] Commit Conventional Commits, senza attribuzione AI, pushato su `origin/main`.
 - [ ] Working tree pulito.
@@ -657,7 +709,7 @@ Prima di considerare concluso un task:
 
 ## 19. Idee future (solo se richieste)
 
-- Frontend Blazor WASM o React.
+- Completare le pagine Ticket, Asset, Dashboard e Audit nel frontend Blazor.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito (Render/Railway/Fly.io) con database gestito.
 

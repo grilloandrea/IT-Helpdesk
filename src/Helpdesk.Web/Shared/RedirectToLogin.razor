@@ -1,0 +1,15 @@
+@inject NavigationManager Navigation
+@inject TokenAuthenticationStateProvider AuthenticationStateProvider
+
+@code {
+    protected override void OnInitialized()
+    {
+        var relativePath = Navigation.ToBaseRelativePath(Navigation.Uri);
+        var returnUrl = string.IsNullOrWhiteSpace(relativePath) ? "/" : "/" + relativePath;
+        var expiredQuery = AuthenticationStateProvider.SessionExpired ? "&expired=true" : string.Empty;
+
+        Navigation.NavigateTo(
+            $"/login?returnUrl={Uri.EscapeDataString(returnUrl)}{expiredQuery}",
+            replace: true);
+    }
+}

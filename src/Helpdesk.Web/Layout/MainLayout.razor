@@ -1,0 +1,45 @@
+@inherits LayoutComponentBase
+
+<div class="app-shell">
+    <header class="app-header">
+        <button type="button"
+                class="menu-toggle"
+                aria-label="Apri o chiudi il menu"
+                aria-expanded="@_menuOpen"
+                @onclick="ToggleMenu">
+            <span></span>
+            <span></span>
+            <span></span>
+        </button>
+
+        <a class="brand" href="/">
+            <span class="brand-mark">HD</span>
+            <span class="brand-text">IT Helpdesk</span>
+        </a>
+
+        <LoginDisplay />
+    </header>
+
+    <div class="app-body">
+        <nav class="app-nav @(_menuOpen ? "open" : null)" @onclick="CloseMenu">
+            <NavMenu />
+        </nav>
+
+        <main class="app-content">
+            @Body
+        </main>
+    </div>
+
+    <footer class="app-footer">
+        <span>Progetto portfolio · .NET 10 · Blazor WebAssembly</span>
+        <span>Le API restano l'autorità finale su ruoli e dati.</span>
+    </footer>
+</div>
+
+@code {
+    private bool _menuOpen;
+
+    private void ToggleMenu() => _menuOpen = !_menuOpen;
+
+    private void CloseMenu() => _menuOpen = false;
+}

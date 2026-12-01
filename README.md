@@ -23,7 +23,8 @@ L'obiettivo didattico è mostrare una **Clean Architecture** reale con **CQRS + 
 
 ```mermaid
 flowchart TD
-    Client[Client / Swagger / Frontend] -->|HTTP + JWT| API[Helpdesk.Api]
+    WEB[Helpdesk.Web Blazor WASM] -->|HTTP + JWT| API[Helpdesk.Api]
+    CLIENT[Swagger / curl] --> API
     API --> APP[Helpdesk.Application]
     API --> INF[Helpdesk.Infrastructure]
     WORKER[Helpdesk.Worker] --> APP
@@ -39,10 +40,11 @@ flowchart TD
         INF
         API
         WORKER
+        WEB
     end
 ```
 
-Regola delle dipendenze: **Domain** non dipende da nessuno; **Application** dipende solo da Domain; **Infrastructure** implementa le interfacce di Application; **Api** e **Worker** sono composition root.
+Regola delle dipendenze: **Domain** non dipende da nessuno; **Application** dipende solo da Domain; **Infrastructure** implementa le interfacce di Application; **Api** e **Worker** sono composition root; **Web** consuma solo l'API HTTP e non referenzia Application, Domain o Infrastructure.
 
 ```text
 IT-Helpdesk/
@@ -51,6 +53,7 @@ IT-Helpdesk/
 │   ├── Helpdesk.Application/      # CQRS (MediatR), DTO, validatori, audit, interfacce
 │   ├── Helpdesk.Infrastructure/   # EF Core, PostgreSQL, Identity, JWT, email, storage allegati, seed
 │   ├── Helpdesk.Api/              # Web API, controller, middleware, Swagger
+│   ├── Helpdesk.Web/              # Blazor WebAssembly: shell, login, profilo, ruoli
 │   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
 ├── tests/
 │   ├── Helpdesk.UnitTests/         # xUnit: dominio e validatori
@@ -72,6 +75,7 @@ IT-Helpdesk/
 | ORM | EF Core 10 + Npgsql | Open source |
 | Database | **PostgreSQL 18** | Open source, senza limiti "Express", standard enterprise |
 | Sicurezza | ASP.NET Core Identity + JWT | Inclusi nel framework |
+| Frontend | Blazor WebAssembly .NET 10 | Incluso nell'SDK, senza librerie UI a pagamento |
 | Email | MailKit (SMTP) + provider Console | Open source; Console è il default per sviluppo e test |
 | Documentazione API | Swashbuckle / Swagger UI | Open source |
 | Test | xUnit + Moq | Open source |
@@ -126,19 +130,31 @@ dotnet ef database update --project src/Helpdesk.Infrastructure
 
 ## Avvio
 
+Avvia API e frontend in due terminali separati.
+
 API (Swagger su <http://localhost:5253/swagger>):
 
 ```powershell
-dotnet run --project src/Helpdesk.Api
+dotnet run --project src/Helpdesk.Api --launch-profile http
 ```
 
-Worker (in un secondo terminale):
+Frontend Blazor WebAssembly (<http://localhost:5254>):
+
+```powershell
+dotnet run --project src/Helpdesk.Web --launch-profile http
+```
+
+Worker (in un terzo terminale, opzionale):
 
 ```powershell
 dotnet run --project src/Helpdesk.Worker
 # oppure un singolo ciclo ed esce:
 dotnet run --project src/Helpdesk.Worker -- --run-once
 ```
+
+L'origine `http://localhost:5254` è abilitata dalla policy CORS `Frontend` tramite
+`Cors:AllowedOrigins` in `src/Helpdesk.Api/appsettings.json`. Se cambi la porta del
+frontend, aggiorna la stessa voce. Swagger e i client non browser restano invariati.
 
 ### Utenti demo (creati dal seed)
 
@@ -149,6 +165,47 @@ dotnet run --project src/Helpdesk.Worker -- --run-once
 | Utente Base | `utente@helpdesk.local` | `Utente123!` |
 
 Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket in stati diversi, inclusi un ticket vecchio che il Worker chiuderà automaticamente.
+
+---
+
+## Frontend Blazor WebAssembly
+
+`src/Helpdesk.Web` è la shell del frontend, realizzata con Blazor WebAssembly .NET 10 e
+CSS responsive senza librerie UI a pagamento. In questo step sono implementati:
+
+- pagina iniziale pubblica;
+- login con credenziali demo;
+- recupero del profilo corrente da `/api/auth/me`;
+- logout con revoca del refresh token corrente;
+- pagina profilo protetta;
+- menu con collegamenti diversi per Admin, Tecnico e UtenteBase;
+- pagine segnaposto per Ticket, Asset, Dashboard e Audit, da completare negli step
+  successivi;
+- schermata di sessione scaduta e messaggi di errore API.
+
+Il client conserva access token e refresh token in **sessionStorage**, non in
+localStorage. La scelta limita la persistenza alla scheda del browser, ma i token restano
+leggibili da JavaScript e quindi esposti a XSS: non vengono mai scritti nei log né
+mostrati nelle pagine. Per una produzione reale la raccomandazione è usare cookie
+HttpOnly/Secure/SameSite con un backend-for-frontend, soluzione non implementata in questo
+step.
+
+Il refresh token viene ruotato a ogni rinnovo: quando l'API risponde `401`, il client prova
+un solo refresh, salva la nuova coppia e ripete la richiesta. Se il refresh fallisce, la
+sessione locale viene cancellata e l'utente viene riportato al login con l'avviso di
+sessione scaduta.
+
+L'URL dell'API è configurato in un solo punto, `src/Helpdesk.Web/wwwroot/appsettings.json`:
+
+```json
+{
+  "ApiBaseUrl": "http://localhost:5253"
+}
+```
+
+I ruoli nel menu e nelle direttive `[Authorize]` lato client servono solo all'esperienza
+utente. Ogni chiamata viene nuovamente autorizzata dal server, che resta l'autorità finale
+su visibilità e operazioni consentite.
 
 ---
 
@@ -413,13 +470,15 @@ Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshTok
 `AuditEvent`), validatori FluentValidation, handler con storage fake, creazione degli
 eventi di audit, composizione del provider email e `MaintenanceRunner` con
 `IEmailService` fake. Nessun test apre connessioni SMTP o usa file system reale.
+Il progetto Web viene compilato dalla soluzione e dalla CI; in questo step non ha una
+suite automatizzata, ma è coperto dallo smoke test manuale del flusso di autenticazione.
 
 ### Test di integrazione
 
 I test di integrazione usano PostgreSQL reale, applicano le migrazioni EF Core e
 verificano l'API HTTP completa: health check, autenticazione, visibilità per ruolo,
-ticket, asset, audit trail, autorizzazioni, paginazione e casi di errore. Non usano Docker,
-Testcontainers, InMemory o SQLite.
+ticket, asset, audit trail, autorizzazioni, paginazione, CORS e casi di errore. Non usano
+Docker, Testcontainers, InMemory o SQLite.
 
 Il progetto è volutamente fuori da `ITHelpdesk.sln`, così la suite unitaria e la CI
 restano eseguibili senza un database locale. Il primo passo è creare un database
@@ -440,7 +499,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **57 test unitari + 36 test di integrazione**, tutti verdi.
+Stato attuale: **57 test unitari + 38 test di integrazione**, tutti verdi.
 
 ---
 
@@ -476,13 +535,15 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 - Audit trail append-only, scritto nella stessa unità di lavoro della modifica e consultabile solo dagli Admin.
 - L'audit non memorizza password, token, hash, contenuto dei file o testo libero degli utenti.
 - Credenziali SMTP fuori dal repository tramite user-secrets o variabili d'ambiente; host, porta, mittente e timeout sono configurabili.
+- Token del frontend in `sessionStorage`, mai nei log; il client non è mai l'autorità finale su ruoli e dati.
+- CORS limitato alle origini configurate in `Cors:AllowedOrigins`.
 - Connection string fuori dal repository tramite user-secrets.
 
 ---
 
 ## Prossimi passi (idee per il portfolio)
 
-- Frontend Blazor WASM o React per consumare le API.
+- Completare le pagine Ticket, Asset, Dashboard e Audit del frontend.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito su Render/Railway/Fly.io + database gestito.
 

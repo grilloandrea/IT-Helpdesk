@@ -1,0 +1,30 @@
+@using Microsoft.AspNetCore.Components.Authorization
+
+<AuthorizeView>
+    <Authorized>
+        <div class="nav-section">
+            <span class="nav-label">Navigazione</span>
+            <NavLink class="nav-link" href="/" Match="NavLinkMatch.All">Home</NavLink>
+            <NavLink class="nav-link" href="/account">Profilo</NavLink>
+        </div>
+
+        <div class="nav-section">
+            <span class="nav-label">Area operativa</span>
+            <NavLink class="nav-link" href="/tickets">Ticket</NavLink>
+            <NavLink class="nav-link" href="/assets">Asset</NavLink>
+            <AuthorizeView Roles="Admin,Tecnico" Context="technicianContext">
+                <NavLink class="nav-link" href="/dashboard">Dashboard</NavLink>
+            </AuthorizeView>
+            <AuthorizeView Roles="Admin" Context="adminContext">
+                <NavLink class="nav-link" href="/audit">Audit</NavLink>
+            </AuthorizeView>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <div class="nav-section">
+            <span class="nav-label">Accesso</span>
+            <NavLink class="nav-link" href="/" Match="NavLinkMatch.All">Home</NavLink>
+            <NavLink class="nav-link" href="/login">Accedi</NavLink>
+        </div>
+    </NotAuthorized>
+</AuthorizeView>

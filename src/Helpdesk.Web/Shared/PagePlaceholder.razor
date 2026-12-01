@@ -1,0 +1,23 @@
+<section class="page">
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">Prossimamente</span>
+            <h1>@Title</h1>
+            <p>@Description</p>
+        </div>
+    </header>
+
+    <div class="placeholder-panel">
+        <p>@Message</p>
+        <a class="btn btn-ghost" href="/account">Torna al profilo</a>
+    </div>
+</section>
+
+@code {
+    [Parameter] public string Title { get; set; } = string.Empty;
+
+    [Parameter] public string Description { get; set; } = string.Empty;
+
+    [Parameter] public string Message { get; set; } =
+        "Questa sezione sarà implementata in uno step successivo. La shell e l'autenticazione sono già operative.";
+}
