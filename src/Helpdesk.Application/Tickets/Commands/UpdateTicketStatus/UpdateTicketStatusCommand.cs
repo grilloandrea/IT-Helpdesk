@@ -1,4 +1,5 @@
 using FluentValidation;
+using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Exceptions;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Domain.Enums;
@@ -24,6 +25,7 @@ public sealed class UpdateTicketStatusCommandValidator : AbstractValidator<Updat
 
 public sealed class UpdateTicketStatusCommandHandler(
     IApplicationDbContext dbContext,
+    ICurrentUserService currentUser,
     IDateTimeProvider clock)
     : IRequestHandler<UpdateTicketStatusCommand, Unit>
 {
@@ -33,7 +35,26 @@ public sealed class UpdateTicketStatusCommandHandler(
             .FirstOrDefaultAsync(t => t.Id == request.TicketId, cancellationToken)
             ?? throw new NotFoundException("Ticket non trovato.");
 
-        ticket.ChangeStatus(request.Status, clock.UtcNow, request.ResolutionNotes);
+        var now = clock.UtcNow;
+        var previousStatus = ticket.Status;
+        ticket.ChangeStatus(request.Status, now, request.ResolutionNotes);
+
+        if (ticket.Status != previousStatus)
+        {
+            AuditTrail.Record(
+                dbContext,
+                now,
+                currentUser,
+                AuditAction.TicketStatusChanged,
+                AuditResourceType.Ticket,
+                ticket.Id,
+                AuditMetadata.Create(new Dictionary<string, string?>
+                {
+                    ["fromStatus"] = previousStatus.ToString(),
+                    ["toStatus"] = ticket.Status.ToString()
+                }));
+        }
+
         await dbContext.SaveChangesAsync(cancellationToken);
 
         return Unit.Value;

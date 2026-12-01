@@ -1,6 +1,8 @@
 using FluentValidation;
 using Helpdesk.Application.Auth.Dtos;
+using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Interfaces;
+using Helpdesk.Domain.Enums;
 using MediatR;
 
 namespace Helpdesk.Application.Auth.Commands.Login;
@@ -16,7 +18,10 @@ public sealed class LoginCommandValidator : AbstractValidator<LoginCommand>
     }
 }
 
-public sealed class LoginCommandHandler(IIdentityService identityService)
+public sealed class LoginCommandHandler(
+    IIdentityService identityService,
+    IApplicationDbContext dbContext,
+    IDateTimeProvider clock)
     : IRequestHandler<LoginCommand, AuthResponseDto>
 {
     public async Task<AuthResponseDto> Handle(LoginCommand request, CancellationToken cancellationToken)
@@ -30,6 +35,23 @@ public sealed class LoginCommandHandler(IIdentityService identityService)
             || result.RefreshToken is null
             || result.RefreshTokenExpiresAtUtc is null)
         {
+            var failedUserId = await identityService.FindUserIdByEmailAsync(request.Email, cancellationToken);
+
+            AuditTrail.Record(
+                dbContext,
+                clock.UtcNow,
+                failedUserId,
+                request.Email.Trim(),
+                AuditAction.LoginFailed,
+                failedUserId is null ? AuditResourceType.Authentication : AuditResourceType.User,
+                failedUserId,
+                AuditMetadata.Create(new Dictionary<string, string?>
+                {
+                    ["reason"] = "invalid_credentials"
+                }));
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+
             throw new UnauthorizedAccessException("Email o password non corretti.");
         }
 

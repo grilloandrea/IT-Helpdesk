@@ -166,3 +166,19 @@ Authorization: Bearer {{AdminToken}}
 ### Dashboard
 GET {{Helpdesk_Host}}/api/dashboard/summary
 Authorization: Bearer {{AdminToken}}
+
+### Audit trail (solo Admin, paginato)
+GET {{Helpdesk_Host}}/api/audit?page=1&pageSize=50
+Authorization: Bearer {{AdminToken}}
+
+### Audit di un ticket specifico
+GET {{Helpdesk_Host}}/api/audit?resourceType=Ticket&resourceId={{TicketId}}&pageSize=100
+Authorization: Bearer {{AdminToken}}
+
+### Audit dei login falliti
+GET {{Helpdesk_Host}}/api/audit?action=LoginFailed&pageSize=50
+Authorization: Bearer {{AdminToken}}
+
+### Audit per intervallo di date
+GET {{Helpdesk_Host}}/api/audit?fromUtc=2026-12-01T00:00:00Z&toUtc=2026-12-31T23:59:59Z&page=1&pageSize=100
+Authorization: Bearer {{AdminToken}}

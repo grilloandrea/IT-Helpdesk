@@ -1,7 +1,9 @@
 using FluentValidation;
+using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Exceptions;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Domain.Constants;
+using Helpdesk.Domain.Enums;
 using Helpdesk.Domain.Exceptions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +23,7 @@ public sealed class AssignTicketCommandValidator : AbstractValidator<AssignTicke
 
 public sealed class AssignTicketCommandHandler(
     IApplicationDbContext dbContext,
+    ICurrentUserService currentUser,
     IUserDirectory userDirectory,
     IDateTimeProvider clock)
     : IRequestHandler<AssignTicketCommand, Unit>
@@ -39,7 +42,24 @@ public sealed class AssignTicketCommandHandler(
             throw new DomainException("L'utente selezionato non ha il ruolo di Tecnico.");
         }
 
-        ticket.AssignTo(technician.Id, clock.UtcNow);
+        var now = clock.UtcNow;
+        var previousAssignedToUserId = ticket.AssignedToUserId;
+        ticket.AssignTo(technician.Id, now);
+
+        AuditTrail.Record(
+            dbContext,
+            now,
+            currentUser,
+            AuditAction.TicketAssigned,
+            AuditResourceType.Ticket,
+            ticket.Id,
+            AuditMetadata.Create(new Dictionary<string, string?>
+            {
+                ["assignedToUserId"] = technician.Id.ToString(),
+                ["previousAssignedToUserId"] = previousAssignedToUserId?.ToString(),
+                ["status"] = ticket.Status.ToString()
+            }));
+
         await dbContext.SaveChangesAsync(cancellationToken);
 
         return Unit.Value;

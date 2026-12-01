@@ -48,7 +48,7 @@ Regola delle dipendenze: **Domain** non dipende da nessuno; **Application** dipe
 IT-Helpdesk/
 ├── src/
 │   ├── Helpdesk.Domain/           # Entità, enum, regole di business, eccezioni
-│   ├── Helpdesk.Application/      # CQRS (MediatR), DTO, validatori, interfacce
+│   ├── Helpdesk.Application/      # CQRS (MediatR), DTO, validatori, audit, interfacce
 │   ├── Helpdesk.Infrastructure/   # EF Core, PostgreSQL, Identity, JWT, email, storage allegati, seed
 │   ├── Helpdesk.Api/              # Web API, controller, middleware, Swagger
 │   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
@@ -177,6 +177,7 @@ Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket i
 | PUT | `/api/assets/{id}/status` | Admin, Tecnico | Disponibile / In riparazione / Dismesso |
 | GET | `/api/users?role=Tecnico` | Admin, Tecnico | Elenco utenti |
 | GET | `/api/dashboard/summary` | Admin, Tecnico | KPI aggregati |
+| GET | `/api/audit` | Admin | Audit trail paginato con filtri |
 
 Esempi pronti in `src/Helpdesk.Api/Helpdesk.Api.http`.
 
@@ -227,6 +228,46 @@ curl -X POST "http://localhost:5253/api/tickets/$TicketId/attachments" `
   -H "Authorization: Bearer $Token" `
   -F "file=@C:\temp\screenshot.png;type=image/png"
 ```
+
+### Audit trail
+
+Le operazioni rilevanti producono un evento persistente nella tabella `AuditEvents`.
+L'evento viene aggiunto allo stesso `SaveChangesAsync` della modifica; il logout usa una
+transazione esplicita per rendere atomici revoca del token e audit. Non esistono quindi
+modifiche completate senza evento né eventi che dichiarano una modifica completata quando
+l'operazione è fallita.
+
+Ogni evento contiene:
+
+- data UTC da `IDateTimeProvider`;
+- attore (`ActorUserId` e, quando disponibile, `ActorEmail`);
+- azione (`AuditAction`);
+- tipo e identificativo della risorsa (`AuditResourceType` e `ResourceId`);
+- metadati JSON essenziali e non sensibili.
+
+Eventi registrati:
+
+- ticket: creazione, assegnazione, cambio stato (inclusa la chiusura automatica del
+  Worker), commento e upload di un allegato;
+- asset: creazione, assegnazione, rimozione dell'assegnazione e cambio stato;
+- autenticazione: login falliti e revoca esplicita del refresh token tramite logout.
+  La rotazione automatica del refresh token non produce un evento di audit. Per un login
+  fallito con un'email non registrata non esiste un ID risorsa: l'evento usa
+  `ResourceType=Authentication` e `ResourceId=null`.
+
+Password, token, hash dei refresh token, contenuto dei file, descrizioni dei ticket,
+commenti e note di risoluzione non vengono salvati nell'audit.
+
+La consultazione è riservata agli Admin:
+
+```text
+GET /api/audit?action=TicketStatusChanged&resourceType=Ticket&resourceId=<guid>
+                &actorUserId=<guid>&fromUtc=2026-12-01T00:00:00Z
+                &toUtc=2026-12-31T23:59:59Z&page=1&pageSize=50
+```
+
+`pageSize` è al massimo 100 (default 50). Non esistono endpoint per modificare o
+cancellare eventi; il `DbContext` rifiuta anche update/delete degli stessi.
 
 ---
 
@@ -299,14 +340,16 @@ I test unitari non richiedono database, rete o file system:
 dotnet test ITHelpdesk.sln -c Release
 ```
 
-Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`),
-validatori FluentValidation e handler con storage fake (nessun file system reale).
+Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`,
+`AuditEvent`), validatori FluentValidation, handler con storage fake e creazione degli
+eventi di audit (nessun file system reale).
 
 ### Test di integrazione
 
 I test di integrazione usano PostgreSQL reale, applicano le migrazioni EF Core e
 verificano l'API HTTP completa: health check, autenticazione, visibilità per ruolo,
-ticket, asset e casi di errore. Non usano Docker, Testcontainers, InMemory o SQLite.
+ticket, asset, audit trail, autorizzazioni, paginazione e casi di errore. Non usano Docker,
+Testcontainers, InMemory o SQLite.
 
 Il progetto è volutamente fuori da `ITHelpdesk.sln`, così la suite unitaria e la CI
 restano eseguibili senza un database locale. Il primo passo è creare un database
@@ -327,7 +370,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **33 test unitari + 29 test di integrazione**, tutti verdi.
+Stato attuale: **49 test unitari + 36 test di integrazione**, tutti verdi.
 
 ---
 
@@ -347,7 +390,8 @@ dotnet ef migrations script --project src/Helpdesk.Infrastructure --output migra
 La migrazione `AddRefreshTokens` crea la tabella `RefreshTokens` usata per conservare
 gli hash, le scadenze e le revoche dei refresh token. La migrazione
 `AddTicketAttachments` crea la tabella `TicketAttachments` con i metadati degli allegati
-e il collegamento al ticket.
+e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella append-only
+`AuditEvents` con azione, risorsa, attore, data UTC e metadati.
 
 ---
 
@@ -359,6 +403,8 @@ e il collegamento al ticket.
 - Autorizzazione per ruolo con `[Authorize(Roles = ...)]`.
 - Un `UtenteBase` vede solo i propri ticket, i propri asset e i propri allegati; un Tecnico vede la coda; un Admin vede tutto.
 - Upload con allowlist di estensioni/content type, limite a 10 MB, nomi interni casuali e protezione da path traversal.
+- Audit trail append-only, scritto nella stessa unità di lavoro della modifica e consultabile solo dagli Admin.
+- L'audit non memorizza password, token, hash, contenuto dei file o testo libero degli utenti.
 - Connection string fuori dal repository tramite user-secrets.
 
 ---
@@ -366,7 +412,6 @@ e il collegamento al ticket.
 ## Prossimi passi (idee per il portfolio)
 
 - Frontend Blazor WASM o React per consumare le API.
-- Audit log delle modifiche.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito su Render/Railway/Fly.io + database gestito.
 - Notifiche email reali con MailKit + Ethereal (test) o Brevo (free tier).

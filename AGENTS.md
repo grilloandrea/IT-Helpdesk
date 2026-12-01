@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -171,21 +171,23 @@ src/
 ├── Helpdesk.Domain/
 │   ├── Common/Entity.cs                 # Id Guid generato in memoria
 │   ├── Constants/Roles.cs               # Admin, Tecnico, UtenteBase (unica fonte)
-│   ├── Entities/                        # Ticket, TicketComment, TicketAttachment, Asset, RefreshToken
-│   ├── Enums/                           # stati, priorità, categorie
+│   ├── Entities/                        # Ticket, TicketComment, TicketAttachment, Asset, RefreshToken, AuditEvent
+│   ├── Enums/                           # stati, priorità, categorie, AuditAction, AuditResourceType
 │   └── Exceptions/DomainException.cs
 ├── Helpdesk.Application/
 │   ├── <Area>/Commands/<Nome>/          # record + validator + handler nello stesso file
 │   ├── <Area>/Queries/<Nome>/           # query + handler
 │   ├── <Area>/Dtos/                     # DTO di risposta (record)
 │   ├── <Area>/*Mapping.cs               # mapping entità → DTO
+│   ├── Audit/                           # DTO, mapping e query Admin dell'audit
+│   ├── Common/Audit/                    # AuditTrail, AuditMetadata
 │   ├── Common/Behaviors/                # ValidationBehavior (MediatR)
 │   ├── Common/Interfaces/               # contratti verso l'infrastruttura
 │   ├── Common/Models/                   # modelli condivisi
 │   └── DependencyInjection.cs           # scansione assembly: niente registrazioni manuali
 ├── Helpdesk.Infrastructure/
 │   ├── Persistence/AppDbContext.cs      # IdentityDbContext + IApplicationDbContext
-│   ├── Persistence/Configurations/      # IEntityTypeConfiguration per entità
+│   ├── Persistence/Configurations/      # IEntityTypeConfiguration per entità (incluso AuditEvent)
 │   ├── Persistence/Migrations/          # generate, non modificare a mano
 │   ├── Persistence/DbInitializer.cs     # migrate + seed idempotente
 │   ├── Persistence/Configurations/RefreshTokenConfiguration.cs
@@ -209,12 +211,12 @@ src/
     └── WorkerOptions.cs
 
 tests/Helpdesk.UnitTests/
-├── Domain/                              # regole di Ticket, TicketAttachment e Asset
-└── Application/                         # validatori FluentValidation e handler con storage fake
+├── Domain/                              # regole di Ticket, TicketAttachment, Asset, RefreshToken, AuditEvent
+└── Application/                         # validatori, handler con storage fake e audit
 
 tests/Helpdesk.IntegrationTests/
 ├── Infrastructure/                      # factory, reset DB, helper HTTP
-├── *EndpointTests.cs                    # test HTTP end-to-end
+├── *EndpointTests.cs                    # test HTTP end-to-end (incluso audit)
 └── Helpdesk.IntegrationTests.csproj     # fuori da ITHelpdesk.sln (opt-in PostgreSQL)
 ```
 
@@ -290,11 +292,13 @@ Tutto viene scoperto per assembly scanning (`AddApplication`, `AddInfrastructure
 2. Crea command/query + validator + handler nella cartella dell'area.
 3. Aggiungi o estendi il DTO e il mapping.
 4. Aggiungi l'azione nel controller (o un nuovo controller se è un'area nuova).
-5. Se cambia lo schema, crea la migrazione e verifica l'aggiornamento del database.
-6. Aggiungi i test di dominio/validator.
-7. Aggiorna `README.md` e `Helpdesk.Api.http` se l'endpoint è visibile all'utente.
-8. Build, test, format, smoke test con Swagger.
-9. Un commit logico con messaggio Conventional Commits.
+5. Se l'operazione è rilevante, aggiungi un evento con `AuditTrail.Record(...)` nello
+   stesso `SaveChangesAsync` della modifica.
+6. Se cambia lo schema, crea la migrazione e verifica l'aggiornamento del database.
+7. Aggiungi i test di dominio/validator.
+8. Aggiorna `README.md` e `Helpdesk.Api.http` se l'endpoint è visibile all'utente.
+9. Build, test, format, smoke test con Swagger.
+10. Un commit logico con messaggio Conventional Commits.
 
 ---
 
@@ -333,6 +337,20 @@ Priorità: `Low`, `Medium`, `High`, `Critical`.
 - `IAttachmentStorage` vive in Application; `LocalAttachmentStorage` è l'implementazione
   locale in Infrastructure e non contiene regole di business.
 
+### AuditEvent
+
+- Evento immutabile con data UTC, attore opzionale, azione, tipo/ID risorsa e metadati JSON.
+- Le azioni coperte sono ticket (creazione, assegnazione, cambio stato, commento, allegato),
+  asset (creazione, assegnazione, rimozione assegnazione, cambio stato), login falliti e
+  revoca esplicita del refresh token tramite logout. Per un'email non registrata il login
+  fallito usa `ResourceType=Authentication` e `ResourceId=null`.
+- Non contiene password, token, hash, contenuto file, descrizioni, commenti o note.
+- Gli eventi sono append-only: non esistono endpoint di modifica/cancellazione e
+  `AppDbContext.SaveChangesAsync` rifiuta gli stati `Modified`/`Deleted`.
+- `AuditTrail.Record(...)` aggiunge l'evento al DbContext; il chiamante deve salvare
+  nello stesso `SaveChangesAsync` della modifica. Il logout usa una transazione esplicita
+  tramite `IApplicationDbContext.Database`.
+
 ### Asset
 
 - `AssetTag` normalizzato in maiuscolo e unico; anche `SerialNumber` è unico.
@@ -369,6 +387,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - `TicketAttachments` conserva solo i metadati e la chiave casuale dello storage; il file
   vive nella directory configurata, fuori dal database e fuori da Git. La migrazione
   `AddTicketAttachments` crea la tabella omonima con FK `TicketId` in cascata.
+- `AuditEvents` è la tabella append-only dell'audit: azione e tipo risorsa sono salvati
+  come stringa, con indici su data, azione, tipo, attore e coppia risorsa/ID. La migrazione
+  `AddAuditEvents` crea la tabella omonima.
 - Le migrazioni sono generate con `dotnet ef` e **non vanno modificate a mano**.
   Sono escluse dalle regole di stile in `.editorconfig`.
 - `DbInitializer` deve restare idempotente: migra, crea i ruoli mancanti, crea gli utenti
@@ -394,6 +415,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - Gli allegati usano `GET/POST /api/tickets/{id}/attachments` e
   `GET /api/tickets/{id}/attachments/{attachmentId}/download`; l'upload è
   `multipart/form-data` con limite di 10 MB.
+- `GET /api/audit` è riservato agli Admin, con filtri `action`, `resourceType`,
+  `actorUserId`, `resourceId`, `fromUtc`, `toUtc` e paginazione `page`/`pageSize`
+  (default 50, massimo 100).
 - `/health` è taggato `System`; il redirect `/` → `/swagger` è escluso dalla documentazione.
 - La policy CORS `Frontend` è permissiva per la demo: se si va in produzione va ristretta.
 - L'avviso "Failed to determine the https port for redirect" con il profilo `http` è noto e
@@ -409,6 +433,7 @@ Autorizzazione:
 | Ticket | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
 | Allegati | Stesse regole dei ticket; download solo dopo `TicketAccess` |
 | Asset | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
+| Audit trail | Solo Admin, con paginazione e filtri |
 | Dashboard | Admin/Tecnico |
 | Creazione asset | Solo Admin |
 | Assegnazioni e cambi stato | Admin/Tecnico |
@@ -448,7 +473,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Niente database, rete, file system o `Thread.Sleep` nei test unitari.
 - Ogni nuova regola di dominio o validator deve avere almeno un test.
 - I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
-- Esegui sempre l'intera suite unitaria: attualmente 33 test, tutti verdi in Debug e Release.
+- Esegui sempre l'intera suite unitaria: attualmente 49 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -461,14 +486,15 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - All'avvio la fixture ricrea lo schema `public`, applica le migrazioni e carica il seed demo.
 - I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
   token, visibilità ticket/asset per ruolo, flusso ticket, upload/elenco/download degli
-  allegati, autorizzazione per ruolo e principali errori HTTP.
+  allegati, audit trail (eventi, filtri, paginazione, autorizzazioni, assenza di segreti),
+  autorizzazione per ruolo e principali errori HTTP.
 - Comandi dedicati:
   `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
   e `dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`.
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **33 test unitari + 29 test di integrazione**, tutti verdi.
+- Stato attuale: **49 test unitari + 36 test di integrazione**, tutti verdi.
 - La CI esistente resta volutamente limitata ai test unitari. L'esecuzione automatica
   dei test di integrazione richiede un servizio PostgreSQL e va trattata come job separato.
 
@@ -534,6 +560,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Non usare mai il nome file fornito dal client come percorso e non servire file senza
   i controlli di visibilità del ticket.
 - La directory `uploads` è esclusa da Git: non committare file caricati.
+- L'audit non deve contenere password, token, hash, contenuto dei file o testo libero
+  degli utenti; i metadati devono restare minimi e non sensibili.
+- Gli eventi di audit sono append-only: non aggiungere endpoint o comandi di modifica.
 - Non loggare token, password, contenuto dei file o dati sensibili.
 - Valida sempre l'input con FluentValidation e con le invarianti di dominio.
 - Non fidarti del client per ruoli, proprietario o stato: ricontrolla nell'handler.
@@ -597,7 +626,6 @@ Prima di considerare concluso un task:
 ## 19. Idee future (solo se richieste)
 
 - Frontend Blazor WASM o React.
-- Audit log.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Email reali con MailKit + provider gratuito.
 - Deploy gratuito (Render/Railway/Fly.io) con database gestito.

@@ -1,7 +1,9 @@
 using FluentValidation;
+using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Exceptions;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Domain.Entities;
+using Helpdesk.Domain.Enums;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -65,17 +67,33 @@ public sealed class UploadTicketAttachmentCommandHandler(
 
         try
         {
+            var now = clock.UtcNow;
             var attachment = ticket.AddAttachment(
                 userId,
                 request.FileName,
                 request.ContentType,
                 request.SizeBytes,
                 storageKey,
-                clock.UtcNow);
+                now);
 
             // The key is generated in memory, so the entity must be explicitly
             // marked as new instead of being discovered as an existing row.
             dbContext.TicketAttachments.Add(attachment);
+
+            AuditTrail.Record(
+                dbContext,
+                now,
+                currentUser,
+                AuditAction.TicketAttachmentUploaded,
+                AuditResourceType.Ticket,
+                ticket.Id,
+                AuditMetadata.Create(new Dictionary<string, string?>
+                {
+                    ["attachmentId"] = attachment.Id.ToString(),
+                    ["fileName"] = attachment.OriginalFileName,
+                    ["contentType"] = attachment.ContentType,
+                    ["sizeBytes"] = attachment.SizeBytes.ToString()
+                }));
 
             await dbContext.SaveChangesAsync(cancellationToken);
             return attachment.Id;

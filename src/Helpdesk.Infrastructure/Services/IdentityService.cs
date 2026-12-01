@@ -145,21 +145,42 @@ public sealed class IdentityService(
             info);
     }
 
-    public async Task LogoutAsync(string refreshToken, CancellationToken cancellationToken = default)
+    public async Task<LogoutResult> LogoutAsync(string refreshToken, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(refreshToken))
         {
-            return;
+            return LogoutResult.NotRevoked;
         }
 
         var now = clock.UtcNow;
         var tokenHash = HashToken(refreshToken);
 
-        await dbContext.RefreshTokens
-            .Where(token => token.TokenHash == tokenHash && token.RevokedAtUtc == null)
+        var existing = await dbContext.RefreshTokens
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                token => token.TokenHash == tokenHash && token.RevokedAtUtc == null,
+                cancellationToken);
+
+        if (existing is null)
+        {
+            return LogoutResult.NotRevoked;
+        }
+
+        var updated = await dbContext.RefreshTokens
+            .Where(token => token.Id == existing.Id && token.RevokedAtUtc == null)
             .ExecuteUpdateAsync(
                 setters => setters.SetProperty(token => token.RevokedAtUtc, now),
                 cancellationToken);
+
+        return updated == 1
+            ? new LogoutResult(true, existing.UserId, existing.Id)
+            : LogoutResult.NotRevoked;
+    }
+
+    public async Task<Guid?> FindUserIdByEmailAsync(string email, CancellationToken cancellationToken = default)
+    {
+        var user = await userManager.FindByEmailAsync(email);
+        return user?.Id;
     }
 
     public async Task<UserInfo?> GetUserAsync(Guid userId, CancellationToken cancellationToken = default)

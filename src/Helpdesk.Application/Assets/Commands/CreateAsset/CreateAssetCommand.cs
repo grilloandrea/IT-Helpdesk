@@ -1,4 +1,5 @@
 using FluentValidation;
+using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Domain.Entities;
 using Helpdesk.Domain.Enums;
@@ -40,11 +41,13 @@ public sealed class CreateAssetCommandValidator : AbstractValidator<CreateAssetC
 
 public sealed class CreateAssetCommandHandler(
     IApplicationDbContext dbContext,
+    ICurrentUserService currentUser,
     IDateTimeProvider clock)
     : IRequestHandler<CreateAssetCommand, Guid>
 {
     public async Task<Guid> Handle(CreateAssetCommand request, CancellationToken cancellationToken)
     {
+        var now = clock.UtcNow;
         var asset = Asset.Create(
             request.AssetTag,
             request.Name,
@@ -53,9 +56,24 @@ public sealed class CreateAssetCommandHandler(
             request.Model,
             request.SerialNumber,
             request.PurchaseDate,
-            clock.UtcNow);
+            now);
 
         dbContext.Assets.Add(asset);
+
+        AuditTrail.Record(
+            dbContext,
+            now,
+            currentUser,
+            AuditAction.AssetCreated,
+            AuditResourceType.Asset,
+            asset.Id,
+            AuditMetadata.Create(new Dictionary<string, string?>
+            {
+                ["assetTag"] = asset.AssetTag,
+                ["category"] = asset.Category.ToString(),
+                ["status"] = asset.Status.ToString()
+            }));
+
         await dbContext.SaveChangesAsync(cancellationToken);
 
         return asset.Id;

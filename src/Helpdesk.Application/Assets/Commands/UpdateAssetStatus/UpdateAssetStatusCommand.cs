@@ -1,4 +1,5 @@
 using FluentValidation;
+using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Exceptions;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Domain.Enums;
@@ -22,7 +23,10 @@ public sealed class UpdateAssetStatusCommandValidator : AbstractValidator<Update
     }
 }
 
-public sealed class UpdateAssetStatusCommandHandler(IApplicationDbContext dbContext)
+public sealed class UpdateAssetStatusCommandHandler(
+    IApplicationDbContext dbContext,
+    ICurrentUserService currentUser,
+    IDateTimeProvider clock)
     : IRequestHandler<UpdateAssetStatusCommand, Unit>
 {
     public async Task<Unit> Handle(UpdateAssetStatusCommand request, CancellationToken cancellationToken)
@@ -30,6 +34,9 @@ public sealed class UpdateAssetStatusCommandHandler(IApplicationDbContext dbCont
         var asset = await dbContext.Assets
             .FirstOrDefaultAsync(a => a.Id == request.AssetId, cancellationToken)
             ?? throw new NotFoundException("Asset non trovato.");
+
+        var now = clock.UtcNow;
+        var previousStatus = asset.Status;
 
         switch (request.Status)
         {
@@ -44,6 +51,22 @@ public sealed class UpdateAssetStatusCommandHandler(IApplicationDbContext dbCont
                 break;
             default:
                 throw new DomainException("Stato asset non supportato da questo endpoint.");
+        }
+
+        if (asset.Status != previousStatus)
+        {
+            AuditTrail.Record(
+                dbContext,
+                now,
+                currentUser,
+                AuditAction.AssetStatusChanged,
+                AuditResourceType.Asset,
+                asset.Id,
+                AuditMetadata.Create(new Dictionary<string, string?>
+                {
+                    ["fromStatus"] = previousStatus.ToString(),
+                    ["toStatus"] = asset.Status.ToString()
+                }));
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);

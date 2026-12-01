@@ -1,4 +1,5 @@
 using FluentValidation;
+using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Domain.Enums;
 using MediatR;
@@ -24,6 +25,7 @@ public sealed class CloseInactiveTicketsCommandValidator : AbstractValidator<Clo
 
 public sealed class CloseInactiveTicketsCommandHandler(
     IApplicationDbContext dbContext,
+    ICurrentUserService currentUser,
     IDateTimeProvider clock)
     : IRequestHandler<CloseInactiveTicketsCommand, int>
 {
@@ -38,10 +40,25 @@ public sealed class CloseInactiveTicketsCommandHandler(
 
         foreach (var ticket in tickets)
         {
+            var previousStatus = ticket.Status;
             ticket.ChangeStatus(
                 TicketStatus.Closed,
                 now,
                 "Chiuso automaticamente dal sistema per inattività prolungata.");
+
+            AuditTrail.Record(
+                dbContext,
+                now,
+                currentUser,
+                AuditAction.TicketStatusChanged,
+                AuditResourceType.Ticket,
+                ticket.Id,
+                AuditMetadata.Create(new Dictionary<string, string?>
+                {
+                    ["fromStatus"] = previousStatus.ToString(),
+                    ["toStatus"] = ticket.Status.ToString(),
+                    ["reason"] = "inactive"
+                }));
         }
 
         if (tickets.Count > 0)

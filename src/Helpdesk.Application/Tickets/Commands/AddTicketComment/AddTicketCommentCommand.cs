@@ -1,6 +1,8 @@
 using FluentValidation;
+using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Exceptions;
 using Helpdesk.Application.Common.Interfaces;
+using Helpdesk.Domain.Enums;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -36,7 +38,26 @@ public sealed class AddTicketCommentCommandHandler(
 
         TicketAccess.EnsureCanAccess(ticket, userId, currentUser);
 
-        var comment = ticket.AddComment(userId, request.Body, clock.UtcNow);
+        var now = clock.UtcNow;
+        var comment = ticket.AddComment(userId, request.Body, now);
+
+        // The key is generated in memory, so the entity must be explicitly
+        // marked as new instead of being discovered as an existing row.
+        dbContext.TicketComments.Add(comment);
+
+        AuditTrail.Record(
+            dbContext,
+            now,
+            currentUser,
+            AuditAction.TicketCommentAdded,
+            AuditResourceType.Ticket,
+            ticket.Id,
+            AuditMetadata.Create(new Dictionary<string, string?>
+            {
+                ["commentId"] = comment.Id.ToString(),
+                ["bodyLength"] = request.Body.Trim().Length.ToString()
+            }));
+
         await dbContext.SaveChangesAsync(cancellationToken);
 
         return comment.Id;

@@ -83,10 +83,12 @@ public class UploadTicketAttachmentCommandHandlerTests
         dbSet.As<IQueryable<Ticket>>().Setup(set => set.GetEnumerator()).Returns(() => query.GetEnumerator());
 
         var attachmentDbSet = new Mock<DbSet<TicketAttachment>>();
+        var auditDbSet = new Mock<DbSet<AuditEvent>>();
 
         var dbContext = new Mock<IApplicationDbContext>();
         dbContext.SetupGet(context => context.Tickets).Returns(dbSet.Object);
         dbContext.SetupGet(context => context.TicketAttachments).Returns(attachmentDbSet.Object);
+        dbContext.SetupGet(context => context.AuditEvents).Returns(auditDbSet.Object);
 
         if (failOnSave)
         {
