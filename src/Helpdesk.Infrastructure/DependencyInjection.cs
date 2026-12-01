@@ -1,4 +1,5 @@
 using Helpdesk.Application.Common.Interfaces;
+using Helpdesk.Infrastructure.Email;
 using Helpdesk.Infrastructure.Identity;
 using Helpdesk.Infrastructure.Persistence;
 using Helpdesk.Infrastructure.Security;
@@ -39,6 +40,7 @@ public static class DependencyInjection
             .AddEntityFrameworkStores<AppDbContext>();
 
         services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));
+        services.AddEmailServices(configuration);
 
         var configuredStoragePath = configuration[$"{AttachmentStorageOptions.SectionName}:StoragePath"];
         var storagePath = string.IsNullOrWhiteSpace(configuredStoragePath) ? "uploads" : configuredStoragePath;
@@ -55,7 +57,6 @@ public static class DependencyInjection
         services.AddScoped<IIdentityService>(sp => sp.GetRequiredService<IdentityService>());
         services.AddScoped<IUserDirectory>(sp => sp.GetRequiredService<IdentityService>());
         services.AddScoped<IJwtTokenService, JwtTokenService>();
-        services.AddScoped<IEmailService, ConsoleEmailService>();
         services.AddScoped<IAttachmentStorage, LocalAttachmentStorage>();
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<AppDbContext>());
 

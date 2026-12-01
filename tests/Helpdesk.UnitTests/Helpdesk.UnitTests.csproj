@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\Helpdesk.Application\Helpdesk.Application.csproj" />
     <ProjectReference Include="..\..\src\Helpdesk.Infrastructure\Helpdesk.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Helpdesk.Domain\Helpdesk.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Helpdesk.Worker\Helpdesk.Worker.csproj" />
   </ItemGroup>
 
 </Project>

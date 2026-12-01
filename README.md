@@ -72,6 +72,7 @@ IT-Helpdesk/
 | ORM | EF Core 10 + Npgsql | Open source |
 | Database | **PostgreSQL 18** | Open source, senza limiti "Express", standard enterprise |
 | Sicurezza | ASP.NET Core Identity + JWT | Inclusi nel framework |
+| Email | MailKit (SMTP) + provider Console | Open source; Console è il default per sviluppo e test |
 | Documentazione API | Swashbuckle / Swagger UI | Open source |
 | Test | xUnit + Moq | Open source |
 | IDE | Visual Studio 2022 Community | Gratuito per uso individuale |
@@ -297,7 +298,16 @@ POST /api/tickets
 1. **Chiude automaticamente** i ticket non chiusi con `LastActivityAtUtc` più vecchio di `Worker:InactiveTicketDays` (default 30).
 2. **Invia il riepilogo giornaliero** una volta al giorno dopo `Worker:SummaryHourUtc` (default 0 per la demo), con KPI ticket/asset e i 5 ticket aperti più vecchi.
 
-L'invio email è astratto da `IEmailService`. L'implementazione demo (`ConsoleEmailService`) scrive l'email nei log: nessun account SMTP richiesto. Per usare un provider reale basta creare un `SmtpEmailService` e registrarlo al posto di quello console.
+L'invio email è astratto da `IEmailService`. Il provider si seleziona con
+`Email:Provider`:
+
+- `Console` (default): `ConsoleEmailService` scrive l'email nei log, senza account SMTP.
+- `Smtp`: `SmtpEmailService` invia tramite MailKit con host, porta, TLS, credenziali,
+  mittente e timeout configurabili.
+
+Gli errori SMTP e i timeout vengono registrati senza includere credenziali o corpo
+dell'email. Nel Worker in esecuzione continua un ciclo fallito viene loggato e il ciclo
+successivo riprova; `--run-once` termina con errore se l'invio non riesce.
 
 Esempio di esecuzione con `--run-once`:
 
@@ -328,6 +338,65 @@ Ciclo di manutenzione eseguito. Uscita (--run-once).
 
 Configurazione in `src/Helpdesk.Worker/appsettings.json`.
 
+### Configurazione email
+
+Valori di esempio sicuri in `appsettings.json` (nessun segreto reale):
+
+```json
+{
+  "Email": {
+    "Provider": "Console",
+    "Smtp": {
+      "Host": "smtp.example.invalid",
+      "Port": 587,
+      "TlsMode": "StartTls",
+      "UserName": "",
+      "Password": "",
+      "FromAddress": "helpdesk@example.invalid",
+      "FromName": "IT Helpdesk",
+      "TimeoutSeconds": 30
+    }
+  }
+}
+```
+
+`Email:Provider` accetta `Console` o `Smtp`. `TlsMode` accetta i valori MailKit
+`None`, `Auto`, `SslOnConnect`, `StartTls`, `StartTlsWhenAvailable`.
+`TimeoutSeconds` è compreso tra 1 e 300.
+
+Per usare SMTP in locale, imposta i valori con **user-secrets** sul progetto Worker
+(le credenziali non vanno nel repository):
+
+```powershell
+dotnet user-secrets set "Email:Provider" "Smtp" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:Host" "smtp.tuoprovider.example" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:Port" "587" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:TlsMode" "StartTls" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:UserName" "il-tuo-utente" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:Password" "la-tua-password" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:FromAddress" "helpdesk@tuodominio.example" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:FromName" "IT Helpdesk" --project src/Helpdesk.Worker
+```
+
+In deploy si usano le variabili d'ambiente equivalenti:
+
+```text
+Email__Provider=Smtp
+Email__Smtp__Host=smtp.tuoprovider.example
+Email__Smtp__Port=587
+Email__Smtp__TlsMode=StartTls
+Email__Smtp__UserName=...
+Email__Smtp__Password=...
+Email__Smtp__FromAddress=helpdesk@tuodominio.example
+Email__Smtp__TimeoutSeconds=30
+```
+
+Per provare solo l'invio senza chiudere ticket si può impostare
+`Worker:DisableAutoClose=true` e mantenere `Worker:SummaryHourUtc=0`. Un provider SMTP
+gratuito può essere provato manualmente con credenziali proprie; non sono garantite
+deliverability, reputazione del dominio o supporto del provider. La suite di test non
+invia email reali; la CI usa il provider `Console` di default.
+
 ---
 
 ## Test
@@ -341,8 +410,9 @@ dotnet test ITHelpdesk.sln -c Release
 ```
 
 Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`,
-`AuditEvent`), validatori FluentValidation, handler con storage fake e creazione degli
-eventi di audit (nessun file system reale).
+`AuditEvent`), validatori FluentValidation, handler con storage fake, creazione degli
+eventi di audit, composizione del provider email e `MaintenanceRunner` con
+`IEmailService` fake. Nessun test apre connessioni SMTP o usa file system reale.
 
 ### Test di integrazione
 
@@ -370,7 +440,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **49 test unitari + 36 test di integrazione**, tutti verdi.
+Stato attuale: **57 test unitari + 36 test di integrazione**, tutti verdi.
 
 ---
 
@@ -405,6 +475,7 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 - Upload con allowlist di estensioni/content type, limite a 10 MB, nomi interni casuali e protezione da path traversal.
 - Audit trail append-only, scritto nella stessa unità di lavoro della modifica e consultabile solo dagli Admin.
 - L'audit non memorizza password, token, hash, contenuto dei file o testo libero degli utenti.
+- Credenziali SMTP fuori dal repository tramite user-secrets o variabili d'ambiente; host, porta, mittente e timeout sono configurabili.
 - Connection string fuori dal repository tramite user-secrets.
 
 ---
@@ -414,7 +485,6 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 - Frontend Blazor WASM o React per consumare le API.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito su Render/Railway/Fly.io + database gestito.
-- Notifiche email reali con MailKit + Ethereal (test) o Brevo (free tier).
 
 ---
 

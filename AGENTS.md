@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -34,6 +34,7 @@ di business nei controller, niente dipendenze a pagamento.
 | ORM | EF Core 10 + Npgsql.EntityFrameworkCore.PostgreSQL 10 |
 | Database | PostgreSQL 18 |
 | Sicurezza | ASP.NET Core Identity + JWT HS256 |
+| Email | MailKit 4.* + provider Console predefinito |
 | Documentazione | Swashbuckle 7.* / Swagger UI |
 | Test | xUnit 2.9.3 + Moq 4.* |
 | CI | GitHub Actions, `ubuntu-latest`, .NET 10 |
@@ -42,6 +43,7 @@ Vincoli:
 
 - **Non aggiornare MediatR oltre la 12.4.1**: dalla 13 la licenza non è più Apache 2.0.
 - **Niente Docker** e niente servizi a pagamento.
+- MailKit è open source ed è usato solo per SMTP; Console resta il default per sviluppo e test.
 - Non introdurre pacchetti se il framework .NET copre già il caso.
 - Le versioni sono nei singoli `.csproj`: non esiste Central Package Management.
   Non introdurlo senza richiesta esplicita.
@@ -123,6 +125,20 @@ Migrazioni e seed vengono applicati automaticamente all'avvio di API e Worker
 La durata dei refresh token si configura con `Jwt:RefreshTokenExpiryDays` (default 14).
 La directory degli allegati si configura con `Attachments:StoragePath` (default `uploads`,
 relativa alla content root dell'API) ed è esclusa da Git. Il limite per file è 10 MB.
+L'email usa `Email:Provider` (`Console` o `Smtp`); SMTP si configura con
+`Email:Smtp:*` tramite user-secrets o variabili d'ambiente, mai nel repository.
+Esempio minimo per il Worker (valori placeholder, non credenziali reali):
+
+```powershell
+dotnet user-secrets set "Email:Provider" "Smtp" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:Host" "smtp.example.invalid" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:Port" "587" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:TlsMode" "StartTls" --project src/Helpdesk.Worker
+dotnet user-secrets set "Email:Smtp:FromAddress" "helpdesk@example.invalid" --project src/Helpdesk.Worker
+```
+
+`UserName` e `Password` vanno impostati solo con credenziali proprie. In deploy usare
+variabili `Email__Smtp__*`. La configurazione completa è nel README.
 
 Utenti demo creati dal seed:
 
@@ -144,7 +160,7 @@ Helpdesk.Application     → Domain (+ MediatR, FluentValidation, astrazioni EF 
 Helpdesk.Infrastructure  → Application (implementa le interfacce)
 Helpdesk.Api             → Application + Infrastructure (composition root)
 Helpdesk.Worker          → Application + Infrastructure (composition root)
-Helpdesk.UnitTests       → Domain + Application + Infrastructure
+Helpdesk.UnitTests       → Domain + Application + Infrastructure + Worker (test del runner)
 Helpdesk.IntegrationTests → Api (+ Application e Domain per i DTO usati nei test)
 ```
 
@@ -192,6 +208,7 @@ src/
 │   ├── Persistence/DbInitializer.cs     # migrate + seed idempotente
 │   ├── Persistence/Configurations/RefreshTokenConfiguration.cs
 │   ├── Identity/ApplicationUser.cs
+│   ├── Email/                           # EmailOptions, SmtpEmailService, selezione provider
 │   ├── Security/                        # JwtSettings, JwtTokenService
 │   ├── Services/                        # IdentityService, ConsoleEmailService, DateTimeProvider
 │   ├── Storage/                         # IAttachmentStorage locale (file random, path sicuri)
@@ -212,7 +229,9 @@ src/
 
 tests/Helpdesk.UnitTests/
 ├── Domain/                              # regole di Ticket, TicketAttachment, Asset, RefreshToken, AuditEvent
-└── Application/                         # validatori, handler con storage fake e audit
+├── Application/                         # validatori, handler con storage fake e audit
+├── Infrastructure/                      # composizione provider email e validazione SMTP
+└── Worker/                              # MaintenanceRunner con IEmailService fake
 
 tests/Helpdesk.IntegrationTests/
 ├── Infrastructure/                      # factory, reset DB, helper HTTP
@@ -454,10 +473,19 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Un errore in un ciclo viene loggato e non deve fermare il servizio.
 - Il Worker non ha un utente HTTP: usa `SystemCurrentUserService`.
 - Riusa command e query CQRS; non scrivere SQL o accessi diretti al DbContext.
-- `ConsoleEmailService` scrive l'email nei log: non inviare email reali nei test.
+- `IEmailService` ha due implementazioni in Infrastructure:
+  - `ConsoleEmailService` (default, scrive nei log, usata da sviluppo e test);
+  - `SmtpEmailService` (MailKit) selezionata con `Email:Provider=Smtp`.
+- SMTP configura host, porta, `TlsMode`, credenziali, mittente e `TimeoutSeconds` tramite
+  `Email:Smtp:*`. I segreti stanno solo in user-secrets o variabili d'ambiente.
+- Un errore o timeout SMTP viene loggato senza corpo email, password o token; il loop del
+  Worker continua e ritenta al ciclo successivo. `--run-once` termina in errore se l'invio
+  non riesce.
 - Opzioni in `WorkerOptions` e `src/Helpdesk.Worker/appsettings.json`:
   `InactiveTicketDays`, `SummaryHourUtc`, `SummaryRecipient`, `RunOnStartup`,
   `CheckIntervalMinutes`, `DisableAutoClose`.
+- `Worker:DisableAutoClose=true` e `Worker:SummaryHourUtc=0` isolano un test manuale
+  dell'email.
 
 ---
 
@@ -473,7 +501,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Niente database, rete, file system o `Thread.Sleep` nei test unitari.
 - Ogni nuova regola di dominio o validator deve avere almeno un test.
 - I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
-- Esegui sempre l'intera suite unitaria: attualmente 49 test, tutti verdi in Debug e Release.
+- I test email usano fake di `IEmailService` o verificano solo configurazione/composizione;
+  non aprono connessioni SMTP reali.
+- Esegui sempre l'intera suite unitaria: attualmente 57 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -487,14 +517,15 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
   token, visibilità ticket/asset per ruolo, flusso ticket, upload/elenco/download degli
   allegati, audit trail (eventi, filtri, paginazione, autorizzazioni, assenza di segreti),
-  autorizzazione per ruolo e principali errori HTTP.
+  autorizzazione per ruolo e principali errori HTTP. I test email sono unitari: la suite
+  di integrazione usa il provider Console e non invia email reali.
 - Comandi dedicati:
   `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
   e `dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`.
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **49 test unitari + 36 test di integrazione**, tutti verdi.
+- Stato attuale: **57 test unitari + 36 test di integrazione**, tutti verdi.
 - La CI esistente resta volutamente limitata ai test unitari. L'esecuzione automatica
   dei test di integrazione richiede un servizio PostgreSQL e va trattata come job separato.
 
@@ -563,7 +594,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - L'audit non deve contenere password, token, hash, contenuto dei file o testo libero
   degli utenti; i metadati devono restare minimi e non sensibili.
 - Gli eventi di audit sono append-only: non aggiungere endpoint o comandi di modifica.
-- Non loggare token, password, contenuto dei file o dati sensibili.
+- Le credenziali SMTP non vanno mai committate: usare user-secrets o variabili d'ambiente.
+- Non loggare token, password SMTP, contenuto dei file o dati sensibili.
 - Valida sempre l'input con FluentValidation e con le invarianti di dominio.
 - Non fidarti del client per ruoli, proprietario o stato: ricontrolla nell'handler.
 - La registrazione pubblica crea solo `UtenteBase`; i ruoli elevati richiedono un Admin.
@@ -627,7 +659,6 @@ Prima di considerare concluso un task:
 
 - Frontend Blazor WASM o React.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
-- Email reali con MailKit + provider gratuito.
 - Deploy gratuito (Render/Railway/Fly.io) con database gestito.
 
 Ogni voce va implementata come unità logica separata, con test e commit dedicato.
