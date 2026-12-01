@@ -7,16 +7,16 @@
         <span class="eyebrow">Portfolio · .NET 10</span>
         <h1>IT Helpdesk &amp; Asset Ticketing</h1>
         <p>
-            Shell Blazor WebAssembly con autenticazione JWT, profilo utente e navigazione
-            basata sui ruoli. Le pagine operative di ticket, asset e dashboard saranno
-            aggiunte negli step successivi.
+            Gestisci il ciclo di vita dei ticket: creazione, filtri, commenti, assegnazione,
+            cambio stato e allegati. Asset, dashboard e audit saranno aggiunti negli step
+            successivi.
         </p>
 
         <AuthorizeView>
             <Authorized>
                 <div class="hero-actions">
-                    <a class="btn btn-primary" href="/account">Vai al profilo</a>
-                    <a class="btn btn-ghost" href="/tickets">Apri i ticket (prossimamente)</a>
+                    <a class="btn btn-primary" href="/tickets">Apri i ticket</a>
+                    <a class="btn btn-ghost" href="/account">Vai al profilo</a>
                 </div>
                 <p class="muted">Sessione attiva come @context.User.Identity?.Name.</p>
             </Authorized>
@@ -49,8 +49,8 @@
     <article class="card">
         <span class="card-icon">TK</span>
         <h2>Ticket</h2>
-        <p>Creazione, assegnazione, commenti e allegati saranno collegati alle API esistenti.</p>
-        <a class="text-link" href="/tickets">Pagina in arrivo</a>
+        <p>Elenco con filtri, dettaglio, commenti, assegnazione, cambio stato e allegati.</p>
+        <a class="text-link" href="/tickets">Apri i ticket</a>
     </article>
 
     <article class="card">

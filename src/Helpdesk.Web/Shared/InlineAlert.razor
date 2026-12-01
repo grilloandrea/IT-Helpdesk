@@ -1,0 +1,24 @@
+﻿@if (!string.IsNullOrWhiteSpace(Message))
+{
+    <div class="alert @CssClass" role="@Role">
+        @Message
+    </div>
+}
+
+@code {
+    [Parameter]
+    public string Message { get; set; } = string.Empty;
+
+    /// <summary>One of "error", "success" or "warning".</summary>
+    [Parameter]
+    public string Variant { get; set; } = "error";
+
+    private string CssClass => Variant switch
+    {
+        "success" => "alert-success",
+        "warning" => "alert-warning",
+        _ => "alert-error"
+    };
+
+    private string Role => Variant == "error" ? "alert" : "status";
+}

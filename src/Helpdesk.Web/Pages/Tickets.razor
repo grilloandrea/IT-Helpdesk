@@ -1,8 +1,244 @@
-@page "/tickets"
+﻿@page "/tickets"
 @attribute [Authorize]
+@inject HelpdeskApiClient Api
 
 <PageTitle>Ticket</PageTitle>
 
-<PagePlaceholder Title="Ticket"
-                 Description="La shell è pronta per collegare la lista, il dettaglio e i commenti dei ticket."
-                 Message="La pagina completa dei ticket sarà implementata nello step successivo. La visibilità per ruolo verrà applicata dalle API, non solo dal menu." />
+<section class="page page-wide">
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">Area operativa</span>
+            <h1>Ticket</h1>
+            <p>@Subtitle</p>
+        </div>
+        <div class="page-actions">
+            <a class="btn btn-primary" href="/tickets/new">Nuovo ticket</a>
+        </div>
+    </header>
+
+    <form class="ticket-filters card" @onsubmit="ApplyFiltersAsync" @onsubmit:preventDefault="true">
+        <div class="filter-grid">
+            <div class="form-field">
+                <label for="status-filter">Stato</label>
+                <select id="status-filter" @bind="_statusFilter" @bind:after="LoadAsync">
+                    <option value="">Tutti gli stati</option>
+                    @foreach (var status in TicketDisplay.Statuses)
+                    {
+                        <option value="@status">@TicketDisplay.StatusLabel(status)</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-field">
+                <label for="priority-filter">Priorità</label>
+                <select id="priority-filter" @bind="_priorityFilter" @bind:after="LoadAsync">
+                    <option value="">Tutte le priorità</option>
+                    @foreach (var priority in TicketDisplay.Priorities)
+                    {
+                        <option value="@priority">@TicketDisplay.PriorityLabel(priority)</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-field filter-search">
+                <label for="search-filter">Ricerca</label>
+                <div class="search-row">
+                    <input id="search-filter"
+                           type="search"
+                           placeholder="Titolo o descrizione"
+                           @bind="_search" />
+                    <button type="submit" class="btn btn-primary">Cerca</button>
+                </div>
+            </div>
+        </div>
+
+        <AuthorizeView Roles="@AppRoles.Managers">
+            <label class="checkbox-field" for="assigned-filter">
+                <input id="assigned-filter"
+                       type="checkbox"
+                       @bind="_assignedToMe"
+                       @bind:after="LoadAsync" />
+                Solo i ticket assegnati a me
+            </label>
+        </AuthorizeView>
+
+        <div class="filter-actions">
+            <button type="button" class="btn btn-ghost btn-small" @onclick="ResetFiltersAsync">
+                Azzera filtri
+            </button>
+            <span class="muted small" role="status">
+                @if (_loading)
+                {
+                    <text>Aggiornamento elenco...</text>
+                }
+                else
+                {
+                    @CountLabel
+                }
+            </span>
+        </div>
+    </form>
+
+    @if (_loading && !_hasLoaded)
+    {
+        <LoadingPanel Text="Caricamento ticket..." />
+    }
+    else
+    {
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <InlineAlert Message="@_error" />
+            <div class="form-actions">
+                <button type="button" class="btn btn-primary" @onclick="LoadAsync">Riprova</button>
+            </div>
+        }
+
+        @if (_tickets.Count == 0 && !_loading && string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="card empty-state">
+                <h2>Nessun ticket</h2>
+                <p>@EmptyMessage</p>
+                @if (HasActiveFilters)
+                {
+                    <button type="button" class="btn btn-ghost" @onclick="ResetFiltersAsync">Azzera i filtri</button>
+                }
+                else
+                {
+                    <a class="btn btn-primary" href="/tickets/new">Apri il primo ticket</a>
+                }
+            </div>
+        }
+        else if (_tickets.Count > 0)
+        {
+            <div class="table-wrap card">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Ticket</th>
+                            <th scope="col">Stato</th>
+                            <th scope="col">Priorità</th>
+                            <th scope="col">Proprietario</th>
+                            <th scope="col">Assegnato a</th>
+                            <th scope="col">Ultima attività</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var ticket in _tickets)
+                        {
+                            <tr>
+                                <td>
+                                    <a class="ticket-title" href="@($"/tickets/{ticket.Id}")">@ticket.Title</a>
+                                    <span class="ticket-id">#@TicketDisplay.ShortId(ticket.Id)</span>
+                                </td>
+                                <td><TicketStatusBadge Status="ticket.Status" /></td>
+                                <td><TicketPriorityBadge Priority="ticket.Priority" /></td>
+                                <td>@ticket.CreatedByName</td>
+                                <td>
+                                    @if (ticket.AssignedToName is { Length: > 0 } assignee)
+                                    {
+                                        @assignee
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">Non assegnato</span>
+                                    }
+                                </td>
+                                <td class="nowrap">@TicketDisplay.FormatDate(ticket.LastActivityAtUtc)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    private IReadOnlyList<TicketSummary> _tickets = Array.Empty<TicketSummary>();
+    private string _statusFilter = string.Empty;
+    private string _priorityFilter = string.Empty;
+    private bool _assignedToMe;
+    private string _search = string.Empty;
+    private bool _loading = true;
+    private bool _hasLoaded;
+    private string? _error;
+    private int _loadVersion;
+
+    private string Subtitle =>
+        "Elenco dei ticket visibili al tuo ruolo. La visibilità e i filtri sono applicati dal server.";
+
+    private bool HasActiveFilters =>
+        !string.IsNullOrWhiteSpace(_statusFilter)
+        || !string.IsNullOrWhiteSpace(_priorityFilter)
+        || _assignedToMe
+        || !string.IsNullOrWhiteSpace(_search);
+
+    private string CountLabel => _tickets.Count == 1
+        ? "1 ticket trovato"
+        : $"{_tickets.Count} ticket trovati";
+
+    private string EmptyMessage => HasActiveFilters
+        ? "Nessun ticket corrisponde ai filtri selezionati."
+        : "Non ci sono ancora ticket da mostrare. Apri un nuovo ticket per iniziare.";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task ApplyFiltersAsync() => await LoadAsync();
+
+    private async Task ResetFiltersAsync()
+    {
+        _statusFilter = string.Empty;
+        _priorityFilter = string.Empty;
+        _assignedToMe = false;
+        _search = string.Empty;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        _loading = true;
+        _error = null;
+
+        try
+        {
+            var tickets = await Api.GetTicketsAsync(
+                ParseStatus(_statusFilter),
+                ParsePriority(_priorityFilter),
+                _assignedToMe,
+                _search);
+
+            if (version != _loadVersion)
+            {
+                return;
+            }
+
+            _tickets = tickets;
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            if (version == _loadVersion)
+            {
+                _error = ApiErrorText.Describe(exception);
+            }
+        }
+        finally
+        {
+            if (version == _loadVersion)
+            {
+                _loading = false;
+                _hasLoaded = true;
+            }
+        }
+    }
+
+    private static TicketStatus? ParseStatus(string value)
+        => Enum.TryParse<TicketStatus>(value, out var status) ? status : null;
+
+    private static TicketPriority? ParsePriority(string value)
+        => Enum.TryParse<TicketPriority>(value, out var priority) ? priority : null;
+}

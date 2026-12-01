@@ -1,0 +1,8 @@
+﻿<span class="badge ticket-badge ticket-priority-@TicketDisplay.PriorityCssSuffix(Priority)">
+    @TicketDisplay.PriorityLabel(Priority)
+</span>
+
+@code {
+    [Parameter]
+    public TicketPriority Priority { get; set; }
+}

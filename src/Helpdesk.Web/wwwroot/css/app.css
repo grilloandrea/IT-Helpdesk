@@ -593,7 +593,7 @@ h2 {
   font-size: 1.2rem;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .app-header {
     padding: 0 16px;
   }
@@ -653,5 +653,386 @@ h2 {
 
   .user-chip {
     display: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Ticket area
+   --------------------------------------------------------------------------- */
+
+.page-wide {
+  max-width: 1240px;
+}
+
+.badge.ticket-badge {
+  padding: 4px 9px;
+  font-size: 0.74rem;
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+
+.ticket-status-new {
+  background: #e7efff;
+  color: #1b43a4;
+}
+
+.ticket-status-inprogress {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.ticket-status-waitingforuser {
+  background: #f0e9ff;
+  color: #5b3ea8;
+}
+
+.ticket-status-resolved {
+  background: #e6f6ee;
+  color: var(--success);
+}
+
+.ticket-status-closed {
+  background: #eceff4;
+  color: #4b5565;
+}
+
+.ticket-priority-low {
+  background: #eceff4;
+  color: #4b5565;
+}
+
+.ticket-priority-medium {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+.ticket-priority-high {
+  background: #ffeadb;
+  color: #9a4b00;
+}
+
+.ticket-priority-critical {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ticket-filters {
+  padding: 20px;
+  margin-bottom: 22px;
+}
+
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+}
+
+.filter-grid .form-field {
+  margin-bottom: 0;
+}
+
+.filter-search {
+  grid-column: 1 / -1;
+}
+
+.search-row {
+  display: flex;
+  gap: 8px;
+}
+
+.search-row input {
+  flex: 1;
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.checkbox-field input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--primary);
+}
+
+.filter-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.table-wrap {
+  padding: 0;
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+}
+
+.data-table th,
+.data-table td {
+  padding: 12px 14px;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--line);
+}
+
+.data-table thead th {
+  background: var(--surface-alt);
+  color: var(--muted);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.data-table tbody tr:hover {
+  background: #f8faff;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.data-table th:first-child,
+.data-table td:first-child {
+  min-width: 180px;
+}
+
+.ticket-title {
+  display: block;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.ticket-title:hover {
+  color: var(--primary-dark);
+}
+
+.ticket-id {
+  display: block;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.74rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.empty-state {
+  padding: 44px 28px;
+  text-align: center;
+}
+
+.empty-state h2 {
+  margin-bottom: 8px;
+}
+
+.empty-state p {
+  max-width: 52ch;
+  margin: 0 auto 18px;
+}
+
+.alert-success {
+  color: var(--success);
+  background: #e6f6ee;
+  border-color: #b7e4cc;
+}
+
+.detail-badges {
+  margin: 12px 0 0;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.detail-main,
+.detail-side {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.detail-main .card h2,
+.detail-side .card h2 {
+  margin-bottom: 14px;
+}
+
+.ticket-description {
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.resolution-box {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--surface-alt);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.meta-list {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.meta-list dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.meta-list dd {
+  margin: 0;
+}
+
+.comment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.comment-item {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcff;
+}
+
+.comment-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.comment-author {
+  font-weight: 700;
+}
+
+.comment-body {
+  margin: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.attachment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.attachment-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcff;
+}
+
+.attachment-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.attachment-meta {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.form-field select,
+.form-field textarea {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid #c9d4e5;
+  border-radius: 10px;
+  font: inherit;
+  color: var(--ink);
+  background: #fbfcff;
+}
+
+.form-field textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+.form-field select:focus,
+.form-field textarea:focus {
+  outline: 3px solid rgba(36, 88, 211, 0.18);
+  border-color: var(--primary);
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.form-hint {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.required-mark {
+  color: var(--danger);
+}
+
+.section-divider {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 22px 0;
+}
+
+@media (max-width: 1000px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .filter-search {
+    grid-column: auto;
+  }
+
+  .search-row {
+    flex-direction: column;
+  }
+
+  .detail-main .card,
+  .detail-side .card {
+    padding: 20px;
   }
 }

@@ -1,0 +1,118 @@
+﻿@page "/tickets/new"
+@attribute [Authorize]
+@inject HelpdeskApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>Nuovo ticket</PageTitle>
+
+<section class="page">
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">Ticket</span>
+            <h1>Nuovo ticket</h1>
+            <p>Descrivi il problema: il ticket sarà visibile a te e al team di supporto.</p>
+        </div>
+        <div class="page-actions">
+            <a class="btn btn-ghost" href="/tickets">Torna all'elenco</a>
+        </div>
+    </header>
+
+    <InlineAlert Message="@_error" />
+
+    <div class="card">
+        <EditForm Model="_model" OnValidSubmit="SubmitAsync" FormName="create-ticket">
+            <DataAnnotationsValidator />
+
+            <div class="form-field">
+                <label for="title">Titolo</label>
+                <InputText id="title" @bind-Value="_model.Title" maxlength="200" placeholder="Sintesi breve del problema" />
+                <ValidationMessage For="() => _model.Title" />
+                <FieldErrors Errors="@(ErrorsFor("Title"))" />
+            </div>
+
+            <div class="form-field">
+                <label for="description">Descrizione</label>
+                <InputTextArea id="description"
+                               @bind-Value="_model.Description"
+                               rows="8"
+                               maxlength="4000"
+                               placeholder="Cosa succede, da quando e cosa hai già provato" />
+                <ValidationMessage For="() => _model.Description" />
+                <FieldErrors Errors="@(ErrorsFor("Description"))" />
+            </div>
+
+            <div class="form-field">
+                <label for="priority">Priorità</label>
+                <InputSelect id="priority" @bind-Value="_model.Priority">
+                    @foreach (var priority in TicketDisplay.Priorities)
+                    {
+                        <option value="@priority">@TicketDisplay.PriorityLabel(priority)</option>
+                    }
+                </InputSelect>
+                <ValidationMessage For="() => _model.Priority" />
+                <FieldErrors Errors="@(ErrorsFor("Priority"))" />
+            </div>
+
+            <p class="form-hint">
+                I controlli nel browser sono solo di presentazione: l'API rivalida i campi e
+                applica le regole di dominio prima di creare il ticket.
+            </p>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary" disabled="@_submitting">
+                    @(_submitting ? "Creazione in corso..." : "Crea ticket")
+                </button>
+                <a class="btn btn-ghost" href="/tickets">Annulla</a>
+            </div>
+        </EditForm>
+    </div>
+</section>
+
+@code {
+    private static readonly IReadOnlyDictionary<string, string[]> NoFieldErrors =
+        new Dictionary<string, string[]>();
+
+    private readonly CreateTicketModel _model = new();
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = NoFieldErrors;
+    private bool _submitting;
+    private string? _error;
+
+    private IReadOnlyList<string> ErrorsFor(string field)
+        => _fieldErrors.TryGetValue(field, out var errors) ? errors : Array.Empty<string>();
+
+    private async Task SubmitAsync()
+    {
+        _submitting = true;
+        _error = null;
+        _fieldErrors = NoFieldErrors;
+
+        try
+        {
+            var ticketId = await Api.CreateTicketAsync(
+                _model.Title.Trim(),
+                _model.Description.Trim(),
+                _model.Priority);
+
+            Navigation.NavigateTo($"/tickets/{ticketId}");
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (ApiException exception)
+        {
+            _fieldErrors = exception.FieldErrors;
+            _error = exception.FieldErrors.Count > 0
+                ? "Controlla i campi evidenziati e riprova."
+                : exception.Message;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            _error = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _submitting = false;
+        }
+    }
+}

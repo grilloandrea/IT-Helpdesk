@@ -1,0 +1,8 @@
+﻿<span class="badge ticket-badge ticket-status-@TicketDisplay.StatusCssSuffix(Status)">
+    @TicketDisplay.StatusLabel(Status)
+</span>
+
+@code {
+    [Parameter]
+    public TicketStatus Status { get; set; }
+}

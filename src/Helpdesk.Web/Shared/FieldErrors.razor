@@ -1,0 +1,12 @@
+﻿@if (Errors is { Count: > 0 })
+{
+    @foreach (var error in Errors)
+    {
+        <div class="validation-message">@error</div>
+    }
+}
+
+@code {
+    [Parameter]
+    public IReadOnlyList<string>? Errors { get; set; }
+}

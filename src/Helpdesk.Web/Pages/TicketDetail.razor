@@ -1,0 +1,568 @@
+﻿@page "/tickets/{Id:guid}"
+@attribute [Authorize]
+@inject HelpdeskApiClient Api
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IJSRuntime JS
+
+<PageTitle>Dettaglio ticket</PageTitle>
+
+<section class="page page-wide">
+    @if (_loading && _ticket is null)
+    {
+        <LoadingPanel Text="Caricamento ticket..." />
+    }
+    else if (!string.IsNullOrWhiteSpace(_loadError))
+    {
+        <PageMessage Title="Ticket non disponibile" Message="@_loadError">
+            <button type="button" class="btn btn-primary" @onclick="LoadAsync">Riprova</button>
+            <a class="btn btn-ghost" href="/tickets">Torna ai ticket</a>
+        </PageMessage>
+    }
+    else if (_ticket is not null)
+    {
+        <header class="page-header">
+            <div>
+                <span class="eyebrow">Ticket #@TicketDisplay.ShortId(_ticket.Id)</span>
+                <h1>@_ticket.Title</h1>
+                <div class="badge-list detail-badges">
+                    <TicketStatusBadge Status="_ticket.Status" />
+                    <TicketPriorityBadge Priority="_ticket.Priority" />
+                </div>
+            </div>
+            <div class="page-actions">
+                <a class="btn btn-ghost" href="/tickets">Torna all'elenco</a>
+            </div>
+        </header>
+
+        <InlineAlert Variant="success" Message="@_successMessage" />
+
+        @if (IsClosed)
+        {
+            <InlineAlert Variant="warning"
+                         Message="Il ticket è chiuso: non sono più disponibili commenti, allegati, assegnazione o cambio stato." />
+        }
+
+        <div class="detail-grid">
+            <div class="detail-main">
+                <article class="card">
+                    <h2>Descrizione</h2>
+                    <p class="ticket-description">@_ticket.Description</p>
+                </article>
+
+                @if (!string.IsNullOrWhiteSpace(_ticket.ResolutionNotes))
+                {
+                    <article class="card">
+                        <h2>Note di risoluzione</h2>
+                        <div class="resolution-box">@_ticket.ResolutionNotes</div>
+                    </article>
+                }
+
+                <article class="card">
+                    <h2>Commenti <span class="muted small">(@_ticket.Comments.Count)</span></h2>
+
+                    @if (_ticket.Comments.Count == 0)
+                    {
+                        <p class="muted">Nessun commento. Aggiungi il primo aggiornamento.</p>
+                    }
+                    else
+                    {
+                        <ul class="comment-list">
+                            @foreach (var comment in _ticket.Comments)
+                            {
+                                <li class="comment-item">
+                                    <div class="comment-header">
+                                        <span class="comment-author">@comment.AuthorName</span>
+                                        <span class="muted small">@TicketDisplay.FormatDate(comment.CreatedAtUtc)</span>
+                                    </div>
+                                    <p class="comment-body">@comment.Body</p>
+                                </li>
+                            }
+                        </ul>
+                    }
+
+                    @if (!IsClosed)
+                    {
+                        <hr class="section-divider" />
+
+                        <form @onsubmit="SubmitCommentAsync" @onsubmit:preventDefault="true">
+                            <div class="form-field">
+                                <label for="new-comment">Nuovo commento</label>
+                                <textarea id="new-comment"
+                                          rows="4"
+                                          maxlength="4000"
+                                          placeholder="Aggiungi un aggiornamento al ticket"
+                                          @bind="_newComment"
+                                          @bind:event="oninput"></textarea>
+                                <InlineAlert Message="@_commentError" />
+                            </div>
+                            <div class="form-actions">
+                                <button type="submit" class="btn btn-primary" disabled="@_commentSaving">
+                                    @(_commentSaving ? "Invio in corso..." : "Aggiungi commento")
+                                </button>
+                            </div>
+                        </form>
+                    }
+                </article>
+
+                <article class="card">
+                    <h2>Allegati <span class="muted small">(@_attachments.Count)</span></h2>
+
+                    @if (_attachments.Count == 0)
+                    {
+                        <p class="muted">Nessun allegato caricato.</p>
+                    }
+                    else
+                    {
+                        <ul class="attachment-list">
+                            @foreach (var attachment in _attachments)
+                            {
+                                <li class="attachment-item">
+                                    <div>
+                                        <span class="attachment-name">@attachment.FileName</span>
+                                        <div class="attachment-meta">
+                                            @TicketDisplay.FormatFileSize(attachment.SizeBytes)
+                                            · @attachment.AuthorName
+                                            · @TicketDisplay.FormatDate(attachment.CreatedAtUtc)
+                                        </div>
+                                    </div>
+                                    <button type="button"
+                                            class="btn btn-ghost btn-small"
+                                            disabled="@(_downloadingAttachmentId == attachment.Id)"
+                                            @onclick="() => DownloadAttachmentAsync(attachment)">
+                                        @(_downloadingAttachmentId == attachment.Id ? "Download..." : "Scarica")
+                                    </button>
+                                </li>
+                            }
+                        </ul>
+                    }
+
+                    @if (!IsClosed)
+                    {
+                        <hr class="section-divider" />
+
+                        <div class="form-field">
+                            <label for="attachment">Carica un allegato</label>
+                            <InputFile @key="_fileInputKey"
+                                       id="attachment"
+                                       accept="@TicketDisplay.AttachmentAccept"
+                                       OnChange="UploadAttachmentAsync" />
+                            <span class="form-hint">@TicketDisplay.AttachmentHint</span>
+                            @if (_uploadingAttachment)
+                            {
+                                <p class="muted small" role="status">Caricamento allegato in corso...</p>
+                            }
+                            <InlineAlert Message="@_attachmentError" />
+                            <InlineAlert Variant="success" Message="@_attachmentMessage" />
+                        </div>
+                    }
+                </article>
+            </div>
+
+            <aside class="detail-side">
+                <article class="card">
+                    <h2>Informazioni</h2>
+                    <dl class="meta-list">
+                        <dt>Proprietario</dt>
+                        <dd>@_ticket.CreatedByName</dd>
+                        <dt>Assegnato a</dt>
+                        <dd>
+                            @if (!string.IsNullOrWhiteSpace(_ticket.AssignedToName))
+                            {
+                                @_ticket.AssignedToName
+                            }
+                            else
+                            {
+                                <span class="muted">Non assegnato</span>
+                            }
+                        </dd>
+                        <dt>Creato il</dt>
+                        <dd>@TicketDisplay.FormatDate(_ticket.CreatedAtUtc)</dd>
+                        <dt>Aggiornato il</dt>
+                        <dd>@TicketDisplay.FormatDate(_ticket.UpdatedAtUtc)</dd>
+                        <dt>Ultima attività</dt>
+                        <dd>@TicketDisplay.FormatDate(_ticket.LastActivityAtUtc)</dd>
+                        <dt>ID</dt>
+                        <dd class="ticket-id">@_ticket.Id</dd>
+                    </dl>
+                </article>
+
+                @if (_canManage && !IsClosed)
+                {
+                    <article class="card">
+                        <h2>Assegnazione</h2>
+                        <form @onsubmit="SubmitAssignmentAsync" @onsubmit:preventDefault="true">
+                            <div class="form-field">
+                                <label for="assignee">Tecnico</label>
+                                <select id="assignee" @bind="_technicianSelection">
+                                    <option value="">Seleziona un tecnico</option>
+                                    @foreach (var technician in _technicians)
+                                    {
+                                        <option value="@technician.Id">@technician.FullName</option>
+                                    }
+                                </select>
+                                <span class="form-hint">
+                                    L'assegnazione porta un ticket nuovo in "In lavorazione".
+                                </span>
+                                <InlineAlert Message="@_assignmentError" />
+                            </div>
+                            <div class="form-actions">
+                                <button type="submit" class="btn btn-primary" disabled="@_assignmentSaving">
+                                    @(_assignmentSaving ? "Assegnazione..." : "Assegna")
+                                </button>
+                            </div>
+                        </form>
+                    </article>
+
+                    <article class="card">
+                        <h2>Cambia stato</h2>
+                        <form @onsubmit="SubmitStatusAsync" @onsubmit:preventDefault="true">
+                            <div class="form-field">
+                                <label for="ticket-status">Nuovo stato</label>
+                                <select id="ticket-status" @bind="_statusSelection">
+                                    @foreach (var status in TicketDisplay.Statuses)
+                                    {
+                                        <option value="@status">@TicketDisplay.StatusLabel(status)</option>
+                                    }
+                                </select>
+                            </div>
+
+                            <div class="form-field">
+                                <label for="resolution-notes">
+                                    Note di risoluzione
+                                    @if (ResolutionNotesRequired)
+                                    {
+                                        <span class="required-mark" aria-hidden="true">*</span>
+                                    }
+                                </label>
+                                <textarea id="resolution-notes"
+                                          rows="4"
+                                          maxlength="2000"
+                                          placeholder="Obbligatorie per risolvere o chiudere il ticket"
+                                          @bind="_resolutionNotes"
+                                          @bind:event="oninput"></textarea>
+                                <span class="form-hint">
+                                    Le note sono richieste per passare a "Risolto" o "Chiuso" se non
+                                    sono già presenti.
+                                </span>
+                                <InlineAlert Message="@_statusError" />
+                            </div>
+
+                            <div class="form-actions">
+                                <button type="submit" class="btn btn-primary" disabled="@_statusSaving">
+                                    @(_statusSaving ? "Aggiornamento..." : "Aggiorna stato")
+                                </button>
+                            </div>
+                        </form>
+                    </article>
+                }
+            </aside>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter]
+    public Guid Id { get; set; }
+
+    private TicketDetails? _ticket;
+    private IReadOnlyList<TicketAttachment> _attachments = Array.Empty<TicketAttachment>();
+    private IReadOnlyList<UserSummary> _technicians = Array.Empty<UserSummary>();
+    private bool _loading = true;
+    private bool _canManage;
+    private string? _loadError;
+
+    private string _technicianSelection = string.Empty;
+    private string _statusSelection = string.Empty;
+    private string _resolutionNotes = string.Empty;
+    private string _newComment = string.Empty;
+
+    private bool _assignmentSaving;
+    private bool _statusSaving;
+    private bool _commentSaving;
+    private bool _uploadingAttachment;
+    private Guid? _downloadingAttachmentId;
+    private int _fileInputKey;
+
+    private string? _assignmentError;
+    private string? _statusError;
+    private string? _commentError;
+    private string? _attachmentError;
+    private string? _attachmentMessage;
+    private string? _successMessage;
+
+    private bool IsClosed => _ticket?.Status == TicketStatus.Closed;
+
+    private bool ResolutionNotesRequired => _ticket is not null
+        && Enum.TryParse<TicketStatus>(_statusSelection, out var target)
+        && TicketDisplay.RequiresResolutionNotes(target)
+        && string.IsNullOrWhiteSpace(_ticket.ResolutionNotes);
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+
+        try
+        {
+            var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            _canManage = state.User.IsInRole(AppRoles.Admin) || state.User.IsInRole(AppRoles.Technician);
+
+            _ticket = await Api.GetTicketAsync(Id);
+            _attachments = await Api.GetTicketAttachmentsAsync(Id);
+
+            if (_canManage)
+            {
+                _technicians = await Api.GetTechniciansAsync();
+            }
+
+            SyncFormState();
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _loadError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void SyncFormState()
+    {
+        if (_ticket is null)
+        {
+            return;
+        }
+
+        _statusSelection = _ticket.Status.ToString();
+        _resolutionNotes = _ticket.ResolutionNotes ?? string.Empty;
+        _technicianSelection = _ticket.AssignedToUserId?.ToString() ?? string.Empty;
+    }
+
+    private async Task RefreshTicketAsync(bool syncForms = true)
+    {
+        _ticket = await Api.GetTicketAsync(Id);
+
+        if (syncForms)
+        {
+            SyncFormState();
+        }
+    }
+
+    private async Task SubmitCommentAsync()
+    {
+        _commentError = null;
+
+        var body = _newComment.Trim();
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            _commentError = "Il commento non può essere vuoto.";
+            return;
+        }
+
+        if (body.Length > 4000)
+        {
+            _commentError = "Il commento non può superare 4000 caratteri.";
+            return;
+        }
+
+        _commentSaving = true;
+        _successMessage = null;
+
+        try
+        {
+            await Api.AddCommentAsync(Id, body);
+            _newComment = string.Empty;
+            await RefreshTicketAsync(syncForms: false);
+            _successMessage = "Commento aggiunto.";
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _commentError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _commentSaving = false;
+        }
+    }
+
+    private async Task SubmitAssignmentAsync()
+    {
+        _assignmentError = null;
+
+        if (!Guid.TryParse(_technicianSelection, out var technicianId) || technicianId == Guid.Empty)
+        {
+            _assignmentError = "Seleziona un tecnico.";
+            return;
+        }
+
+        if (_ticket?.AssignedToUserId == technicianId)
+        {
+            _assignmentError = "Il ticket è già assegnato a questo tecnico.";
+            return;
+        }
+
+        _assignmentSaving = true;
+        _successMessage = null;
+
+        try
+        {
+            await Api.AssignTicketAsync(Id, technicianId);
+            await RefreshTicketAsync();
+
+            var technician = _technicians.FirstOrDefault(user => user.Id == technicianId);
+            _successMessage = technician is null
+                ? "Ticket assegnato."
+                : $"Ticket assegnato a {technician.FullName}.";
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _assignmentError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _assignmentSaving = false;
+        }
+    }
+
+    private async Task SubmitStatusAsync()
+    {
+        _statusError = null;
+
+        if (_ticket is null)
+        {
+            return;
+        }
+
+        if (!Enum.TryParse<TicketStatus>(_statusSelection, out var target))
+        {
+            _statusError = "Seleziona uno stato valido.";
+            return;
+        }
+
+        if (target == _ticket.Status)
+        {
+            _statusError = "Seleziona uno stato diverso da quello attuale.";
+            return;
+        }
+
+        var notes = string.IsNullOrWhiteSpace(_resolutionNotes) ? null : _resolutionNotes.Trim();
+
+        if (TicketDisplay.RequiresResolutionNotes(target)
+            && string.IsNullOrWhiteSpace(notes)
+            && string.IsNullOrWhiteSpace(_ticket.ResolutionNotes))
+        {
+            _statusError = "Indica le note di risoluzione per risolvere o chiudere il ticket.";
+            return;
+        }
+
+        _statusSaving = true;
+        _successMessage = null;
+
+        try
+        {
+            await Api.UpdateTicketStatusAsync(Id, target, notes);
+            await RefreshTicketAsync();
+            _successMessage = $"Stato aggiornato: {TicketDisplay.StatusLabel(target)}.";
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _statusError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _statusSaving = false;
+        }
+    }
+
+    private async Task UploadAttachmentAsync(InputFileChangeEventArgs args)
+    {
+        _attachmentError = null;
+        _attachmentMessage = null;
+
+        var file = args.File;
+
+        if (file.Size <= 0)
+        {
+            _attachmentError = "Il file selezionato è vuoto.";
+            return;
+        }
+
+        if (file.Size > TicketDisplay.MaxAttachmentBytes)
+        {
+            _attachmentError = "Il file non può superare 10 MB.";
+            return;
+        }
+
+        _uploadingAttachment = true;
+
+        try
+        {
+            await Api.UploadTicketAttachmentAsync(
+                Id,
+                file.Name,
+                file.ContentType,
+                () => file.OpenReadStream(TicketDisplay.MaxAttachmentBytes));
+
+            _attachments = await Api.GetTicketAttachmentsAsync(Id);
+            _attachmentMessage = $"Allegato \"{file.Name}\" caricato.";
+            _fileInputKey++;
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException or IOException)
+        {
+            _attachmentError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _uploadingAttachment = false;
+        }
+    }
+
+    private async Task DownloadAttachmentAsync(TicketAttachment attachment)
+    {
+        _attachmentError = null;
+        _downloadingAttachmentId = attachment.Id;
+
+        try
+        {
+            var download = await Api.DownloadTicketAttachmentAsync(Id, attachment.Id);
+
+            using var stream = new MemoryStream(download.Content);
+            using var streamReference = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync(
+                "helpdesk.downloadFile",
+                download.FileName,
+                download.ContentType,
+                streamReference);
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException or JSException)
+        {
+            _attachmentError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _downloadingAttachmentId = null;
+        }
+    }
+}

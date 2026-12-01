@@ -1,4 +1,3 @@
-using System.Net;
 using Helpdesk.Web.Models;
 
 namespace Helpdesk.Web.Services;
@@ -36,10 +35,16 @@ public sealed class AuthService(
                     await tokenStore.SaveAsync(currentSession.WithUser(profile));
                 }
             }
-            catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Unauthorized)
+            catch (ApiException exception) when (exception.IsUnauthorized)
             {
                 await ClearSessionAsync();
                 return AuthResult.Failure("La sessione non è valida. Riprova.");
+            }
+            catch (ApiException)
+            {
+                await ClearSessionAsync();
+                return AuthResult.Failure(
+                    "Login riuscito, ma il profilo non è raggiungibile. Riprova.");
             }
             catch (HttpRequestException)
             {
@@ -109,10 +114,14 @@ public sealed class AuthService(
                 await tokenStore.SaveAsync(currentSession.WithUser(profile));
             }
         }
-        catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.Unauthorized)
+        catch (ApiException exception) when (exception.IsUnauthorized)
         {
             await ClearSessionAsync();
             return;
+        }
+        catch (ApiException)
+        {
+            // Transient API failure: keep the stored session for a later retry.
         }
         catch (HttpRequestException)
         {

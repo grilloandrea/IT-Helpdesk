@@ -1,49 +1,298 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Helpdesk.Web.Models;
 
 namespace Helpdesk.Web.Services;
 
 /// <summary>
-/// Typed client for authenticated API calls. It attaches the bearer token and
-/// retries once after a successful refresh when the API returns 401.
+/// Typed client for authenticated API calls. It attaches the bearer token,
+/// retries once after a successful refresh when the API returns 401 and maps
+/// problem responses to a user-friendly <see cref="ApiException"/>.
 /// </summary>
 public sealed class HelpdeskApiClient(
     HttpClient httpClient,
     TokenStore tokenStore,
     TokenRefresher tokenRefresher)
 {
-    public async Task<UserProfile> GetCurrentUserAsync(CancellationToken cancellationToken = default)
-    {
-        var response = await SendAsync("api/auth/me", cancellationToken);
+    public Task<UserProfile> GetCurrentUserAsync(CancellationToken cancellationToken = default)
+        => GetAsync<UserProfile>("api/auth/me", cancellationToken);
 
-        if (response.StatusCode == HttpStatusCode.Unauthorized
-            && await tokenRefresher.TryRefreshAsync(cancellationToken))
+    public Task<IReadOnlyList<TicketSummary>> GetTicketsAsync(
+        TicketStatus? status,
+        TicketPriority? priority,
+        bool assignedToMe,
+        string? search,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>();
+
+        if (status is { } statusValue)
         {
-            response.Dispose();
-            response = await SendAsync("api/auth/me", cancellationToken);
+            query.Add($"status={statusValue}");
         }
 
-        using (response)
+        if (priority is { } priorityValue)
         {
-            response.EnsureSuccessStatusCode();
+            query.Add($"priority={priorityValue}");
+        }
 
-            return await response.Content.ReadFromJsonAsync<UserProfile>(cancellationToken)
-                ?? throw new InvalidOperationException("La risposta del profilo non è valida.");
+        if (assignedToMe)
+        {
+            query.Add("assignedToMe=true");
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+        }
+
+        var path = query.Count == 0
+            ? "api/tickets"
+            : $"api/tickets?{string.Join("&", query)}";
+
+        return GetAsync<IReadOnlyList<TicketSummary>>(path, cancellationToken);
+    }
+
+    public Task<TicketDetails> GetTicketAsync(Guid id, CancellationToken cancellationToken = default)
+        => GetAsync<TicketDetails>($"api/tickets/{id}", cancellationToken);
+
+    public async Task<Guid> CreateTicketAsync(
+        string title,
+        string description,
+        TicketPriority priority,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(
+            () => CreateJsonRequest(
+                HttpMethod.Post,
+                "api/tickets",
+                new CreateTicketRequest(title, description, priority)),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        var created = await ReadAsync<CreatedId>(response, cancellationToken);
+        return created.Id;
+    }
+
+    public Task AssignTicketAsync(
+        Guid ticketId,
+        Guid technicianUserId,
+        CancellationToken cancellationToken = default)
+        => SendJsonAsync(
+            HttpMethod.Put,
+            $"api/tickets/{ticketId}/assign",
+            new AssignTicketRequest(technicianUserId),
+            cancellationToken);
+
+    public Task UpdateTicketStatusAsync(
+        Guid ticketId,
+        TicketStatus status,
+        string? resolutionNotes,
+        CancellationToken cancellationToken = default)
+        => SendJsonAsync(
+            HttpMethod.Put,
+            $"api/tickets/{ticketId}/status",
+            new UpdateTicketStatusRequest(status, resolutionNotes),
+            cancellationToken);
+
+    public async Task<Guid> AddCommentAsync(
+        Guid ticketId,
+        string body,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(
+            () => CreateJsonRequest(
+                HttpMethod.Post,
+                $"api/tickets/{ticketId}/comments",
+                new AddCommentRequest(body)),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        var created = await ReadAsync<CreatedId>(response, cancellationToken);
+        return created.Id;
+    }
+
+    public Task<IReadOnlyList<TicketAttachment>> GetTicketAttachmentsAsync(
+        Guid ticketId,
+        CancellationToken cancellationToken = default)
+        => GetAsync<IReadOnlyList<TicketAttachment>>(
+            $"api/tickets/{ticketId}/attachments",
+            cancellationToken);
+
+    public async Task<Guid> UploadTicketAttachmentAsync(
+        Guid ticketId,
+        string fileName,
+        string contentType,
+        Func<Stream> openStream,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(
+            () => CreateUploadRequest(ticketId, fileName, contentType, openStream),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        var created = await ReadAsync<CreatedId>(response, cancellationToken);
+        return created.Id;
+    }
+
+    public async Task<AttachmentDownload> DownloadTicketAttachmentAsync(
+        Guid ticketId,
+        Guid attachmentId,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(
+            () => new HttpRequestMessage(
+                HttpMethod.Get,
+                $"api/tickets/{ticketId}/attachments/{attachmentId}/download"),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        var content = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
+        var fileName = ResolveFileName(response.Content.Headers.ContentDisposition);
+
+        return new AttachmentDownload(fileName, contentType, content);
+    }
+
+    /// <summary>Technicians are the only valid assignees and the only users the API exposes here.</summary>
+    public Task<IReadOnlyList<UserSummary>> GetTechniciansAsync(CancellationToken cancellationToken = default)
+        => GetAsync<IReadOnlyList<UserSummary>>("api/users?role=Tecnico", cancellationToken);
+
+    private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(
+            () => new HttpRequestMessage(HttpMethod.Get, path),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await ReadAsync<T>(response, cancellationToken);
+    }
+
+    private async Task SendJsonAsync<T>(
+        HttpMethod method,
+        string path,
+        T body,
+        CancellationToken cancellationToken)
+    {
+        using var response = await SendAsync(
+            () => CreateJsonRequest(method, path, body),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(
+        Func<HttpRequestMessage> requestFactory,
+        CancellationToken cancellationToken)
+    {
+        var response = await SendOnceAsync(requestFactory(), cancellationToken);
+
+        if (response.StatusCode != HttpStatusCode.Unauthorized)
+        {
+            return response;
+        }
+
+        if (!await tokenRefresher.TryRefreshAsync(cancellationToken))
+        {
+            return response;
+        }
+
+        response.Dispose();
+        return await SendOnceAsync(requestFactory(), cancellationToken);
+    }
+
+    private async Task<HttpResponseMessage> SendOnceAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        using (request)
+        {
+            var accessToken = await tokenStore.GetAccessTokenAsync();
+
+            if (!string.IsNullOrWhiteSpace(accessToken))
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            }
+
+            return await httpClient.SendAsync(request, cancellationToken);
         }
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string path, CancellationToken cancellationToken)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        var accessToken = await tokenStore.GetAccessTokenAsync();
-
-        if (!string.IsNullOrWhiteSpace(accessToken))
+    private static HttpRequestMessage CreateJsonRequest<T>(HttpMethod method, string path, T body)
+        => new(method, path)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            Content = JsonContent.Create(body)
+        };
+
+    private static HttpRequestMessage CreateUploadRequest(
+        Guid ticketId,
+        string fileName,
+        string contentType,
+        Func<Stream> openStream)
+    {
+        var fileContent = new StreamContent(openStream());
+        fileContent.Headers.ContentType = MediaTypeHeaderValue.TryParse(contentType, out var mediaType)
+            ? mediaType
+            : new MediaTypeHeaderValue("application/octet-stream");
+
+        var form = new MultipartFormDataContent();
+        form.Add(fileContent, "file", fileName);
+
+        return new HttpRequestMessage(HttpMethod.Post, $"api/tickets/{ticketId}/attachments")
+        {
+            Content = form
+        };
+    }
+
+    private static async Task<T> ReadAsync<T>(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+        => await response.Content.ReadFromJsonAsync<T>(cancellationToken)
+           ?? throw new InvalidOperationException("La risposta dell'API non è valida.");
+
+    private static async Task EnsureSuccessAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
         }
 
-        return await httpClient.SendAsync(request, cancellationToken);
+        ApiProblem? problem = null;
+
+        try
+        {
+            problem = await response.Content.ReadFromJsonAsync<ApiProblem>(cancellationToken);
+        }
+        catch (JsonException)
+        {
+            // Some failures (for example an empty 401) do not include a problem body.
+        }
+        catch (NotSupportedException)
+        {
+            // The response is not JSON: fall back to a generic message.
+        }
+
+        throw new ApiException(response.StatusCode, problem);
+    }
+
+    private static string ResolveFileName(ContentDispositionHeaderValue? disposition)
+    {
+        var encodedName = disposition?.FileNameStar;
+        if (!string.IsNullOrWhiteSpace(encodedName))
+        {
+            return Uri.UnescapeDataString(encodedName.Trim('"'));
+        }
+
+        var fileName = disposition?.FileName;
+        return string.IsNullOrWhiteSpace(fileName) ? "allegato" : fileName.Trim('"');
     }
 }

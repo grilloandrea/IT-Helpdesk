@@ -53,7 +53,7 @@ IT-Helpdesk/
 │   ├── Helpdesk.Application/      # CQRS (MediatR), DTO, validatori, audit, interfacce
 │   ├── Helpdesk.Infrastructure/   # EF Core, PostgreSQL, Identity, JWT, email, storage allegati, seed
 │   ├── Helpdesk.Api/              # Web API, controller, middleware, Swagger
-│   ├── Helpdesk.Web/              # Blazor WebAssembly: shell, login, profilo, ruoli
+│   ├── Helpdesk.Web/              # Blazor WebAssembly: autenticazione e area ticket
 │   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
 ├── tests/
 │   ├── Helpdesk.UnitTests/         # xUnit: dominio e validatori
@@ -170,18 +170,18 @@ Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket i
 
 ## Frontend Blazor WebAssembly
 
-`src/Helpdesk.Web` è la shell del frontend, realizzata con Blazor WebAssembly .NET 10 e
-CSS responsive senza librerie UI a pagamento. In questo step sono implementati:
+`src/Helpdesk.Web` è il frontend, realizzato con Blazor WebAssembly .NET 10 e CSS
+responsive senza librerie UI a pagamento. Consuma solo l'API HTTP e non referenzia
+Domain, Application o Infrastructure.
 
-- pagina iniziale pubblica;
-- login con credenziali demo;
-- recupero del profilo corrente da `/api/auth/me`;
+### Autenticazione e sessione
+
+- login con credenziali demo e recupero del profilo corrente da `/api/auth/me`;
 - logout con revoca del refresh token corrente;
-- pagina profilo protetta;
-- menu con collegamenti diversi per Admin, Tecnico e UtenteBase;
-- pagine segnaposto per Ticket, Asset, Dashboard e Audit, da completare negli step
-  successivi;
-- schermata di sessione scaduta e messaggi di errore API.
+- refresh token ruotato a ogni rinnovo: quando l'API risponde `401`, il client prova un
+  solo refresh, salva la nuova coppia e ripete la richiesta;
+- sessione scaduta con redirect a `/login?expired=true`;
+- menu e route protette per Admin, Tecnico e UtenteBase.
 
 Il client conserva access token e refresh token in **sessionStorage**, non in
 localStorage. La scelta limita la persistenza alla scheda del browser, ma i token restano
@@ -190,10 +190,45 @@ mostrati nelle pagine. Per una produzione reale la raccomandazione è usare cook
 HttpOnly/Secure/SameSite con un backend-for-frontend, soluzione non implementata in questo
 step.
 
-Il refresh token viene ruotato a ogni rinnovo: quando l'API risponde `401`, il client prova
-un solo refresh, salva la nuova coppia e ripete la richiesta. Se il refresh fallisce, la
-sessione locale viene cancellata e l'utente viene riportato al login con l'avviso di
-sessione scaduta.
+### Area Ticket
+
+Pagine disponibili:
+
+- `/tickets`: elenco con filtri server-side per stato, priorità, “solo assegnati a me” e
+  ricerca su titolo/descrizione, con stati di caricamento, lista vuota ed errore;
+- `/tickets/new`: creazione di un ticket con titolo, descrizione e priorità;
+- `/tickets/{id}`: dettaglio con descrizione, proprietario, tecnico, date, note di
+  risoluzione, commenti e allegati.
+
+Azioni disponibili:
+
+- aggiunta di commenti per proprietario, tecnico e Admin, nascosta sui ticket chiusi;
+- assegnazione a un tecnico e cambio stato solo per Admin e Tecnico, con note di
+  risoluzione richieste per passare a “Risolto” o “Chiuso”;
+- upload, elenco e download degli allegati: il limite è 10 MB e l'allowlist di estensioni
+  e content type resta quella dell'API;
+- pulsanti, menu e form dipendono da ruolo e stato del ticket, ma il server resta
+  l'autorità finale: ogni richiesta viene rivalidata e una chiamata diretta non
+  autorizzata restituisce `403`.
+
+La creazione applica una validazione client solo di presentazione e mostra gli errori
+FluentValidation/`ProblemDetails` per campo restituiti dal server. Le regole di dominio
+non vengono duplicate nel client.
+
+Componenti principali:
+
+- `Services/HelpdeskApiClient.cs`: client tipizzato centralizzato con bearer token,
+  retry dopo refresh e mapping dei `ProblemDetails` in `ApiException`;
+- `Pages/Tickets.razor`, `Pages/TicketCreate.razor`, `Pages/TicketDetail.razor`;
+- `Shared/TicketStatusBadge.razor`, `TicketPriorityBadge.razor`, `InlineAlert.razor`,
+  `FieldErrors.razor`;
+- `wwwroot/js/download.js`: download dei file tramite stream Blazor.
+
+![Frontend: elenco ticket con filtri](docs/web-tickets-list.png)
+
+![Frontend: dettaglio ticket con commenti, allegati e azioni](docs/web-ticket-detail.png)
+
+![Frontend: creazione ticket](docs/web-ticket-create.png)
 
 L'URL dell'API è configurato in un solo punto, `src/Helpdesk.Web/wwwroot/appsettings.json`:
 
@@ -471,7 +506,8 @@ Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshTok
 eventi di audit, composizione del provider email e `MaintenanceRunner` con
 `IEmailService` fake. Nessun test apre connessioni SMTP o usa file system reale.
 Il progetto Web viene compilato dalla soluzione e dalla CI; in questo step non ha una
-suite automatizzata, ma è coperto dallo smoke test manuale del flusso di autenticazione.
+suite automatizzata, ma è coperto dallo smoke test manuale dell'autenticazione e dell'area
+ticket (creazione, commenti, assegnazione, cambio stato e allegati).
 
 ### Test di integrazione
 
@@ -543,7 +579,7 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 
 ## Prossimi passi (idee per il portfolio)
 
-- Completare le pagine Ticket, Asset, Dashboard e Audit del frontend.
+- Completare le pagine Asset, Dashboard e Audit del frontend.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito su Render/Railway/Fly.io + database gestito.
 

@@ -28,7 +28,7 @@ else if (_profile is not null)
             </div>
             <div class="page-actions">
                 <a class="btn btn-ghost" href="/">Home</a>
-                <a class="btn btn-ghost" href="/tickets">Ticket (prossimamente)</a>
+                <a class="btn btn-ghost" href="/tickets">I tuoi ticket</a>
             </div>
         </header>
 
@@ -89,10 +89,14 @@ else if (_profile is not null)
             _profile = await HelpdeskApiClient.GetCurrentUserAsync();
             _session = await AuthService.GetSessionInfoAsync();
         }
-        catch (HttpRequestException exception) when (exception.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        catch (ApiException exception) when (exception.IsUnauthorized)
         {
             await AuthService.ClearSessionAsync();
             Navigation.NavigateTo("/login?expired=true", replace: true);
+        }
+        catch (ApiException exception)
+        {
+            _error = exception.Message;
         }
         catch (HttpRequestException)
         {
