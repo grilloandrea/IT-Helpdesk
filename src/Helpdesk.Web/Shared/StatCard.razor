@@ -1,0 +1,23 @@
+<article class="stat-card stat-@Tone">
+    <span class="stat-label">@Label</span>
+    <strong class="stat-value">@Value</strong>
+    @if (!string.IsNullOrWhiteSpace(Hint))
+    {
+        <span class="stat-hint">@Hint</span>
+    }
+</article>
+
+@code {
+    [Parameter]
+    public string Label { get; set; } = string.Empty;
+
+    [Parameter]
+    public int Value { get; set; }
+
+    [Parameter]
+    public string? Hint { get; set; }
+
+    /// <summary>One of "default", "primary", "warning", "danger" or "success".</summary>
+    [Parameter]
+    public string Tone { get; set; } = "default";
+}

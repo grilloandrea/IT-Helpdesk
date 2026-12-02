@@ -5,6 +5,8 @@
 @RefreshToken = INCOLLA_QUI_IL_REFRESH_TOKEN
 @TicketId = 00000000-0000-0000-0000-000000000000
 @AttachmentId = 00000000-0000-0000-0000-000000000000
+@AssetId = 00000000-0000-0000-0000-000000000000
+@UserId = 00000000-0000-0000-0000-000000000000
 
 ### Health check
 GET {{Helpdesk_Host}}/health
@@ -135,6 +137,14 @@ Authorization: Bearer {{AdminToken}}
 GET {{Helpdesk_Host}}/api/assets?status=0
 Authorization: Bearer {{TechToken}}
 
+### Asset filtrati per categoria, assegnazione e ricerca
+GET {{Helpdesk_Host}}/api/assets?status=0&category=0&assignedToMe=true&search=dell
+Authorization: Bearer {{TechToken}}
+
+### Dettaglio asset
+GET {{Helpdesk_Host}}/api/assets/00000000-0000-0000-0000-000000000000
+Authorization: Bearer {{AdminToken}}
+
 ### Crea asset
 POST {{Helpdesk_Host}}/api/assets
 Authorization: Bearer {{AdminToken}}
@@ -159,12 +169,29 @@ Content-Type: application/json
   "userId": "00000000-0000-0000-0000-000000000000"
 }
 
-### Elenco tecnici (per assegnazioni)
+### Rimuovi l'assegnazione di un asset
+PUT {{Helpdesk_Host}}/api/assets/00000000-0000-0000-0000-000000000000/unassign
+Authorization: Bearer {{TechToken}}
+
+### Cambia stato asset (0 = Disponibile, 2 = In riparazione, 3 = Dismesso)
+PUT {{Helpdesk_Host}}/api/assets/00000000-0000-0000-0000-000000000000/status
+Authorization: Bearer {{TechToken}}
+Content-Type: application/json
+
+{
+  "status": 2
+}
+
+### Elenco utenti (Admin: tutti, Tecnico: solo tecnici)
+GET {{Helpdesk_Host}}/api/users
+Authorization: Bearer {{AdminToken}}
+
+### Elenco tecnici (per assegnazioni ticket)
 GET {{Helpdesk_Host}}/api/users?role=Tecnico
 Authorization: Bearer {{AdminToken}}
 
 ### Dashboard
-GET {{Helpdesk_Host}}/api/dashboard/summary
+GET {{Helpdesk_Host}}/api/dashboard/summary?inactiveDays=30
 Authorization: Bearer {{AdminToken}}
 
 ### Audit trail (solo Admin, paginato)
@@ -181,4 +208,12 @@ Authorization: Bearer {{AdminToken}}
 
 ### Audit per intervallo di date
 GET {{Helpdesk_Host}}/api/audit?fromUtc=2026-12-01T00:00:00Z&toUtc=2026-12-31T23:59:59Z&page=1&pageSize=100
+Authorization: Bearer {{AdminToken}}
+
+### Audit di un asset specifico
+GET {{Helpdesk_Host}}/api/audit?resourceType=Asset&resourceId={{AssetId}}&pageSize=50
+Authorization: Bearer {{AdminToken}}
+
+### Audit di un attore specifico
+GET {{Helpdesk_Host}}/api/audit?actorUserId={{UserId}}&page=1&pageSize=50
 Authorization: Bearer {{AdminToken}}

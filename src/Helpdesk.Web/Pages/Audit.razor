@@ -1,8 +1,426 @@
 @page "/audit"
-@attribute [Authorize(Roles = "Admin")]
+@attribute [Authorize(Roles = AppRoles.Admin)]
+@inject HelpdeskApiClient Api
 
 <PageTitle>Audit</PageTitle>
 
-<PagePlaceholder Title="Audit"
-                 Description="La consultazione dell'audit trail sarà collegata all'endpoint Admin già disponibile."
-                 Message="La pagina audit completa sarà implementata nello step successivo. Il collegamento è visibile solo agli Admin e l'API applica comunque il controllo." />
+<section class="page page-wide">
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">Sicurezza</span>
+            <h1>Audit trail</h1>
+            <p>
+                Eventi append-only registrati dall'API. La consultazione è riservata agli Admin
+                e i risultati sono sempre paginati.
+            </p>
+        </div>
+    </header>
+
+    <form class="ticket-filters card" @onsubmit="ApplyFiltersAsync" @onsubmit:preventDefault="true">
+        <div class="filter-grid">
+            <div class="form-field">
+                <label for="audit-action-filter">Azione</label>
+                <select id="audit-action-filter" @bind="_actionFilter">
+                    <option value="">Tutte le azioni</option>
+                    @foreach (var action in AuditDisplay.Actions)
+                    {
+                        <option value="@action">@AuditDisplay.ActionLabel(action)</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-field">
+                <label for="audit-resource-filter">Tipo risorsa</label>
+                <select id="audit-resource-filter" @bind="_resourceTypeFilter">
+                    <option value="">Tutte le risorse</option>
+                    @foreach (var resourceType in AuditDisplay.ResourceTypes)
+                    {
+                        <option value="@resourceType">@AuditDisplay.ResourceLabel(resourceType)</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-field">
+                <label for="audit-actor-filter">Attore</label>
+                <select id="audit-actor-filter" @bind="_actorFilter">
+                    <option value="">Tutti gli attori</option>
+                    @foreach (var user in _users)
+                    {
+                        <option value="@user.Id">@user.FullName — @user.Email</option>
+                    }
+                </select>
+                @if (!string.IsNullOrWhiteSpace(_usersError))
+                {
+                    <span class="form-hint">@_usersError</span>
+                }
+            </div>
+
+            <div class="form-field">
+                <label for="audit-resource-id">ID risorsa</label>
+                <input id="audit-resource-id"
+                       class="mono"
+                       type="text"
+                       placeholder="GUID della risorsa (opzionale)"
+                       @bind="_resourceIdFilter" />
+            </div>
+
+            <div class="form-field">
+                <label for="audit-from">Dal</label>
+                <input id="audit-from" type="date" @bind="_fromDate" />
+            </div>
+
+            <div class="form-field">
+                <label for="audit-to">Al</label>
+                <input id="audit-to" type="date" @bind="_toDate" />
+            </div>
+
+            <div class="form-field">
+                <label for="audit-page-size">Eventi per pagina</label>
+                <select id="audit-page-size" @bind="_pageSize" @bind:after="ChangePageSizeAsync">
+                    <option value="10">10</option>
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="filter-actions">
+            <div class="form-actions compact-actions">
+                <button type="submit" class="btn btn-primary">Cerca</button>
+                <button type="button" class="btn btn-ghost btn-small" @onclick="ResetFiltersAsync">
+                    Azzera filtri
+                </button>
+            </div>
+            <span class="muted small" role="status">
+                @if (_loading)
+                {
+                    <text>Aggiornamento eventi...</text>
+                }
+                else
+                {
+                    @CountLabel
+                }
+            </span>
+        </div>
+    </form>
+
+    <InlineAlert Message="@_filterError" />
+
+    @if (_loading && !_hasLoaded)
+    {
+        <LoadingPanel Text="Caricamento audit..." />
+    }
+    else
+    {
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <InlineAlert Message="@_error" />
+            <div class="form-actions">
+                <button type="button" class="btn btn-primary" @onclick="LoadAsync">Riprova</button>
+            </div>
+        }
+
+        @if (_events.Count == 0 && !_loading && string.IsNullOrWhiteSpace(_error) && string.IsNullOrWhiteSpace(_filterError))
+        {
+            <div class="card empty-state">
+                <h2>Nessun evento</h2>
+                <p>Nessun evento di audit corrisponde ai filtri selezionati.</p>
+                <button type="button" class="btn btn-ghost" @onclick="ResetFiltersAsync">Azzera i filtri</button>
+            </div>
+        }
+        else if (_events.Count > 0)
+        {
+            <div class="table-wrap card">
+                <table class="data-table audit-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Data</th>
+                            <th scope="col">Azione</th>
+                            <th scope="col">Risorsa</th>
+                            <th scope="col">Attore</th>
+                            <th scope="col">Metadati</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var auditEvent in _events)
+                        {
+                            <tr>
+                                <td class="nowrap">@TicketDisplay.FormatDate(auditEvent.OccurredAtUtc)</td>
+                                <td>@AuditDisplay.ActionLabel(auditEvent.Action)</td>
+                                <td>
+                                    <span>@AuditDisplay.ResourceLabel(auditEvent.ResourceType)</span>
+                                    @if (ResourceLink(auditEvent) is { } href)
+                                    {
+                                        <a class="ticket-id" href="@href">#@TicketDisplay.ShortId(auditEvent.ResourceId!.Value)</a>
+                                    }
+                                    else if (auditEvent.ResourceId is { } resourceId)
+                                    {
+                                        <span class="ticket-id">@TicketDisplay.ShortId(resourceId)</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="muted small">—</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (!string.IsNullOrWhiteSpace(auditEvent.ActorEmail))
+                                    {
+                                        @auditEvent.ActorEmail
+                                    }
+                                    else if (auditEvent.ActorUserId is { } actorUserId)
+                                    {
+                                        <span class="mono small">@TicketDisplay.ShortId(actorUserId)</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">Sistema</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (!string.IsNullOrWhiteSpace(auditEvent.Metadata))
+                                    {
+                                        <details class="metadata-details">
+                                            <summary>JSON</summary>
+                                            <pre class="metadata-json">@auditEvent.Metadata</pre>
+                                        </details>
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">—</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="pagination">
+                <button type="button"
+                        class="btn btn-ghost btn-small"
+                        disabled="@(!CanGoPrevious)"
+                        @onclick="PreviousPageAsync">
+                    Precedente
+                </button>
+                <span class="muted small" role="status">
+                    Pagina @_page di @TotalPages · @CountLabel
+                </span>
+                <button type="button"
+                        class="btn btn-ghost btn-small"
+                        disabled="@(!CanGoNext)"
+                        @onclick="NextPageAsync">
+                    Successiva
+                </button>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    private IReadOnlyList<AuditEventRecord> _events = Array.Empty<AuditEventRecord>();
+    private IReadOnlyList<UserSummary> _users = Array.Empty<UserSummary>();
+    private int _totalCount;
+    private int _page = 1;
+    private int _pageSize = 50;
+    private bool _loading = true;
+    private bool _hasLoaded;
+    private string? _error;
+    private string? _filterError;
+    private string? _usersError;
+    private int _loadVersion;
+
+    private string _actionFilter = string.Empty;
+    private string _resourceTypeFilter = string.Empty;
+    private string _actorFilter = string.Empty;
+    private string _resourceIdFilter = string.Empty;
+    private DateOnly? _fromDate;
+    private DateOnly? _toDate;
+
+    private int TotalPages => _totalCount == 0
+        ? 1
+        : (int)Math.Ceiling(_totalCount / (double)_pageSize);
+
+    private bool CanGoPrevious => _page > 1 && !_loading;
+
+    private bool CanGoNext => _page < TotalPages && !_loading;
+
+    private string CountLabel => _totalCount == 1 ? "1 evento" : $"{_totalCount} eventi";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadUsersAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadUsersAsync()
+    {
+        _usersError = null;
+
+        try
+        {
+            _users = await Api.GetUsersAsync();
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _usersError = "Elenco attori non disponibile. Puoi comunque filtrare per azione, risorsa e data.";
+        }
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        _actionFilter = string.Empty;
+        _resourceTypeFilter = string.Empty;
+        _actorFilter = string.Empty;
+        _resourceIdFilter = string.Empty;
+        _fromDate = null;
+        _toDate = null;
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task PreviousPageAsync()
+    {
+        if (!CanGoPrevious)
+        {
+            return;
+        }
+
+        _page--;
+        await LoadAsync();
+    }
+
+    private async Task ChangePageSizeAsync()
+    {
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task NextPageAsync()
+    {
+        if (!CanGoNext)
+        {
+            return;
+        }
+
+        _page++;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        _loading = true;
+        _error = null;
+        _filterError = null;
+
+        if (!ValidateDateRange())
+        {
+            _loading = false;
+            return;
+        }
+
+        Guid? resourceId = null;
+        if (!string.IsNullOrWhiteSpace(_resourceIdFilter))
+        {
+            if (!Guid.TryParse(_resourceIdFilter, out var parsedResourceId))
+            {
+                _filterError = "L'ID risorsa deve essere un GUID valido.";
+                _loading = false;
+                return;
+            }
+
+            resourceId = parsedResourceId;
+        }
+
+        try
+        {
+            var result = await Api.GetAuditEventsAsync(
+                ParseAction(_actionFilter),
+                ParseResourceType(_resourceTypeFilter),
+                Guid.TryParse(_actorFilter, out var actorUserId) ? actorUserId : null,
+                resourceId,
+                ParseStartOfDay(_fromDate),
+                ParseEndOfDay(_toDate),
+                _page,
+                _pageSize);
+
+            if (version != _loadVersion)
+            {
+                return;
+            }
+
+            _events = result.Items;
+            _totalCount = result.TotalCount;
+            _page = result.Page;
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            if (version == _loadVersion)
+            {
+                _error = ApiErrorText.Describe(exception);
+            }
+        }
+        finally
+        {
+            if (version == _loadVersion)
+            {
+                _loading = false;
+                _hasLoaded = true;
+            }
+        }
+    }
+
+    private bool ValidateDateRange()
+    {
+        if (_fromDate is not { } from || _toDate is not { } to)
+        {
+            return true;
+        }
+
+        if (from > to)
+        {
+            _filterError = "La data iniziale non può essere successiva alla data finale.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static DateTimeOffset? ParseStartOfDay(DateOnly? value)
+        => value is { } date
+            ? new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local)).ToUniversalTime()
+            : null;
+
+    private static DateTimeOffset? ParseEndOfDay(DateOnly? value)
+        => value is { } date
+            ? new DateTimeOffset(date.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Local)).ToUniversalTime()
+            : null;
+
+    private static AuditAction? ParseAction(string value)
+        => Enum.TryParse<AuditAction>(value, out var action) ? action : null;
+
+    private static AuditResourceType? ParseResourceType(string value)
+        => Enum.TryParse<AuditResourceType>(value, out var resourceType) ? resourceType : null;
+
+    private static string? ResourceLink(AuditEventRecord auditEvent)
+        => (auditEvent.ResourceType, auditEvent.ResourceId) switch
+        {
+            (AuditResourceType.Ticket, { } ticketId) => $"/tickets/{ticketId}",
+            (AuditResourceType.Asset, { } assetId) => $"/assets/{assetId}",
+            _ => null
+        };
+}

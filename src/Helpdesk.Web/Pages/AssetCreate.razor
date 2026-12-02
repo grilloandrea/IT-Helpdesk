@@ -1,0 +1,173 @@
+@page "/assets/new"
+@attribute [Authorize(Roles = AppRoles.Admin)]
+@inject HelpdeskApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>Nuovo asset</PageTitle>
+
+<section class="page">
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">Inventario</span>
+            <h1>Nuovo asset</h1>
+            <p>Registra un dispositivo nell'inventario. La creazione è riservata agli Admin.</p>
+        </div>
+        <div class="page-actions">
+            <a class="btn btn-ghost" href="/assets">Torna all'inventario</a>
+        </div>
+    </header>
+
+    <InlineAlert Message="@_error" />
+
+    <div class="card">
+        <EditForm Model="_model" OnValidSubmit="SubmitAsync" FormName="create-asset">
+            <DataAnnotationsValidator />
+
+            <div class="form-field">
+                <label for="asset-tag">Asset tag</label>
+                <InputText id="asset-tag"
+                           @bind-Value="_model.AssetTag"
+                           maxlength="50"
+                           placeholder="Es. LAP-003" />
+                <span class="form-hint">Il server normalizza il codice in maiuscolo e lo rende unico.</span>
+                <ValidationMessage For="() => _model.AssetTag" />
+                <FieldErrors Errors="@(ErrorsFor("AssetTag"))" />
+            </div>
+
+            <div class="form-field">
+                <label for="asset-name">Nome</label>
+                <InputText id="asset-name"
+                           @bind-Value="_model.Name"
+                           maxlength="200"
+                           placeholder="Es. Dell Latitude 5540" />
+                <ValidationMessage For="() => _model.Name" />
+                <FieldErrors Errors="@(ErrorsFor("Name"))" />
+            </div>
+
+            <div class="form-field">
+                <label for="asset-category">Categoria</label>
+                <InputSelect id="asset-category" @bind-Value="_model.Category">
+                    @foreach (var category in AssetDisplay.Categories)
+                    {
+                        <option value="@category">@AssetDisplay.CategoryLabel(category)</option>
+                    }
+                </InputSelect>
+                <ValidationMessage For="() => _model.Category" />
+                <FieldErrors Errors="@(ErrorsFor("Category"))" />
+            </div>
+
+            <div class="filter-grid">
+                <div class="form-field">
+                    <label for="asset-manufacturer">Produttore</label>
+                    <InputText id="asset-manufacturer"
+                               @bind-Value="_model.Manufacturer"
+                               maxlength="100"
+                               placeholder="Es. Dell" />
+                    <ValidationMessage For="() => _model.Manufacturer" />
+                    <FieldErrors Errors="@(ErrorsFor("Manufacturer"))" />
+                </div>
+
+                <div class="form-field">
+                    <label for="asset-model">Modello</label>
+                    <InputText id="asset-model"
+                               @bind-Value="_model.Model"
+                               maxlength="100"
+                               placeholder="Es. Latitude 5540" />
+                    <ValidationMessage For="() => _model.Model" />
+                    <FieldErrors Errors="@(ErrorsFor("Model"))" />
+                </div>
+            </div>
+
+            <div class="filter-grid">
+                <div class="form-field">
+                    <label for="asset-serial">Numero di serie</label>
+                    <InputText id="asset-serial"
+                               @bind-Value="_model.SerialNumber"
+                               maxlength="100"
+                               placeholder="Numero di serie del dispositivo" />
+                    <ValidationMessage For="() => _model.SerialNumber" />
+                    <FieldErrors Errors="@(ErrorsFor("SerialNumber"))" />
+                </div>
+
+                <div class="form-field">
+                    <label for="asset-purchase-date">Data di acquisto</label>
+                    <InputDate id="asset-purchase-date" @bind-Value="_model.PurchaseDate" />
+                    <span class="form-hint">Facoltativa; il server rifiuta una data futura.</span>
+                    <ValidationMessage For="() => _model.PurchaseDate" />
+                    <FieldErrors Errors="@(ErrorsFor("PurchaseDate"))" />
+                </div>
+            </div>
+
+            <p class="form-hint">
+                I controlli nel browser sono solo di presentazione: l'API rivalida i campi,
+                normalizza l'asset tag e applica le regole di dominio.
+            </p>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary" disabled="@_submitting">
+                    @(_submitting ? "Creazione in corso..." : "Crea asset")
+                </button>
+                <a class="btn btn-ghost" href="/assets">Annulla</a>
+            </div>
+        </EditForm>
+    </div>
+</section>
+
+@code {
+    private static readonly IReadOnlyDictionary<string, string[]> NoFieldErrors =
+        new Dictionary<string, string[]>();
+
+    private readonly CreateAssetModel _model = new();
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = NoFieldErrors;
+    private bool _submitting;
+    private string? _error;
+
+    private IReadOnlyList<string> ErrorsFor(string field)
+        => _fieldErrors.TryGetValue(field, out var errors) ? errors : Array.Empty<string>();
+
+    private async Task SubmitAsync()
+    {
+        _submitting = true;
+        _error = null;
+        _fieldErrors = NoFieldErrors;
+
+        try
+        {
+            var request = new CreateAssetRequest(
+                _model.AssetTag.Trim(),
+                _model.Name.Trim(),
+                _model.Category,
+                Normalize(_model.Manufacturer),
+                Normalize(_model.Model),
+                Normalize(_model.SerialNumber),
+                _model.PurchaseDate is { } purchaseDate
+                    ? DateOnly.FromDateTime(purchaseDate)
+                    : null);
+
+            var assetId = await Api.CreateAssetAsync(request);
+            Navigation.NavigateTo($"/assets/{assetId}");
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (ApiException exception)
+        {
+            _fieldErrors = exception.FieldErrors;
+            _error = exception.FieldErrors.Count > 0
+                ? "Controlla i campi evidenziati e riprova."
+                : exception.Message;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            _error = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _submitting = false;
+        }
+    }
+
+    private static string? Normalize(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}

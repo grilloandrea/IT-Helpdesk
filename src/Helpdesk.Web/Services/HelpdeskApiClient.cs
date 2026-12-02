@@ -160,9 +160,165 @@ public sealed class HelpdeskApiClient(
         return new AttachmentDownload(fileName, contentType, content);
     }
 
-    /// <summary>Technicians are the only valid assignees and the only users the API exposes here.</summary>
+    /// <summary>Technicians are the only valid ticket assignees and the only users the API exposes here.</summary>
     public Task<IReadOnlyList<UserSummary>> GetTechniciansAsync(CancellationToken cancellationToken = default)
-        => GetAsync<IReadOnlyList<UserSummary>>("api/users?role=Tecnico", cancellationToken);
+        => GetUsersAsync(AppRoles.Technician, cancellationToken);
+
+    /// <summary>
+    /// Lists users visible to the current role: Admins see everyone, Technicians
+    /// only technicians. The server applies the visibility rule.
+    /// </summary>
+    public Task<IReadOnlyList<UserSummary>> GetUsersAsync(
+        string? role = null,
+        CancellationToken cancellationToken = default)
+    {
+        var path = string.IsNullOrWhiteSpace(role)
+            ? "api/users"
+            : $"api/users?role={Uri.EscapeDataString(role.Trim())}";
+
+        return GetAsync<IReadOnlyList<UserSummary>>(path, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<AssetRecord>> GetAssetsAsync(
+        AssetStatus? status,
+        AssetCategory? category,
+        bool assignedToMe,
+        string? search,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>();
+
+        if (status is { } statusValue)
+        {
+            query.Add($"status={statusValue}");
+        }
+
+        if (category is { } categoryValue)
+        {
+            query.Add($"category={categoryValue}");
+        }
+
+        if (assignedToMe)
+        {
+            query.Add("assignedToMe=true");
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            query.Add($"search={Uri.EscapeDataString(search.Trim())}");
+        }
+
+        var path = query.Count == 0
+            ? "api/assets"
+            : $"api/assets?{string.Join("&", query)}";
+
+        return GetAsync<IReadOnlyList<AssetRecord>>(path, cancellationToken);
+    }
+
+    public Task<AssetRecord> GetAssetAsync(Guid id, CancellationToken cancellationToken = default)
+        => GetAsync<AssetRecord>($"api/assets/{id}", cancellationToken);
+
+    public async Task<Guid> CreateAssetAsync(
+        CreateAssetRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(
+            () => CreateJsonRequest(HttpMethod.Post, "api/assets", request),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        var created = await ReadAsync<CreatedId>(response, cancellationToken);
+        return created.Id;
+    }
+
+    public Task AssignAssetAsync(
+        Guid assetId,
+        Guid userId,
+        CancellationToken cancellationToken = default)
+        => SendJsonAsync(
+            HttpMethod.Put,
+            $"api/assets/{assetId}/assign",
+            new AssignAssetRequest(userId),
+            cancellationToken);
+
+    public async Task UnassignAssetAsync(Guid assetId, CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(
+            () => new HttpRequestMessage(HttpMethod.Put, $"api/assets/{assetId}/unassign"),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public Task UpdateAssetStatusAsync(
+        Guid assetId,
+        AssetStatus status,
+        CancellationToken cancellationToken = default)
+        => SendJsonAsync(
+            HttpMethod.Put,
+            $"api/assets/{assetId}/status",
+            new UpdateAssetStatusRequest(status),
+            cancellationToken);
+
+    public Task<DashboardSummary> GetDashboardSummaryAsync(
+        int inactiveDays = 30,
+        CancellationToken cancellationToken = default)
+        => GetAsync<DashboardSummary>(
+            $"api/dashboard/summary?inactiveDays={inactiveDays}",
+            cancellationToken);
+
+    public Task<AuditEventPage> GetAuditEventsAsync(
+        AuditAction? action,
+        AuditResourceType? resourceType,
+        Guid? actorUserId,
+        Guid? resourceId,
+        DateTimeOffset? fromUtc,
+        DateTimeOffset? toUtc,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>
+        {
+            $"page={page}",
+            $"pageSize={pageSize}"
+        };
+
+        if (action is { } actionValue)
+        {
+            query.Add($"action={(int)actionValue}");
+        }
+
+        if (resourceType is { } resourceTypeValue)
+        {
+            query.Add($"resourceType={(int)resourceTypeValue}");
+        }
+
+        if (actorUserId is { } actorValue)
+        {
+            query.Add($"actorUserId={actorValue}");
+        }
+
+        if (resourceId is { } resourceValue)
+        {
+            query.Add($"resourceId={resourceValue}");
+        }
+
+        if (fromUtc is { } fromValue)
+        {
+            query.Add($"fromUtc={Uri.EscapeDataString(fromValue.ToString("O"))}");
+        }
+
+        if (toUtc is { } toValue)
+        {
+            query.Add($"toUtc={Uri.EscapeDataString(toValue.ToString("O"))}");
+        }
+
+        return GetAsync<AuditEventPage>(
+            $"api/audit?{string.Join("&", query)}",
+            cancellationToken);
+    }
 
     private async Task<T> GetAsync<T>(string path, CancellationToken cancellationToken)
     {

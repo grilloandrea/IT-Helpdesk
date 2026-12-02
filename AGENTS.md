@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione e area Ticket completa + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -241,10 +241,10 @@ src/
     ├── Program.cs                       # HttpClient, DI auth, base URL API
     ├── App.razor                        # inizializzazione sessione + routing autorizzato
     ├── Layout/                          # MainLayout, NavMenu, LoginDisplay
-    ├── Pages/                           # Home, Login, Account, Tickets, TicketCreate, TicketDetail
-    ├── Shared/                          # loading, messaggi, badge ticket, errori di campo
+    ├── Pages/                           # Home, Login, Account, Ticket*, Asset*, Dashboard, Audit
+    ├── Shared/                          # loading, messaggi, badge ticket/asset, StatCard, errori
     ├── Services/                        # TokenStore, AuthService, HelpdeskApiClient tipizzato
-    ├── Models/                          # contratti API ticket, enum e modelli di presentazione
+    ├── Models/                          # contratti API ticket/asset/dashboard/audit e presentazione
     └── wwwroot/appsettings.json         # ApiBaseUrl (unica configurazione)
 
 tests/Helpdesk.UnitTests/
@@ -466,25 +466,39 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 
 - Progetto `src/Helpdesk.Web`, SDK `Microsoft.NET.Sdk.BlazorWebAssembly`, senza
   riferimenti a Domain/Application/Infrastructure.
-- Implementati shell, login, profilo, logout, sessione scaduta e area Ticket completa
-  (`/tickets`, `/tickets/new`, `/tickets/{id}`). Asset, Dashboard e Audit restano pagine
-  segnaposto da completare negli step successivi.
+- Implementati shell, login, profilo, logout, sessione scaduta e le aree Ticket, Asset,
+  Dashboard e Audit:
+  - `/tickets`, `/tickets/new`, `/tickets/{id}`;
+  - `/assets`, `/assets/new` (solo Admin), `/assets/{id}`;
+  - `/dashboard` (Admin/Tecnico);
+  - `/audit` (solo Admin, con filtri e paginazione).
 - `Program.cs` configura un `HttpClient` con `ApiBaseUrl` letto da
   `wwwroot/appsettings.json`. I componenti non contengono URL API hardcoded.
 - `AuthApiClient` gestisce login/refresh/logout; `HelpdeskApiClient` centralizza le
   chiamate autenticate, aggiunge il bearer, ritenta una volta dopo un refresh riuscito e
   traduce i `ProblemDetails` in `ApiException` con stato e errori per campo.
-- `TicketModels` e gli enum del client rispecchiano solo il contratto JSON dell'API; le
-  regole di dominio restano nel backend.
+- `TicketModels`, `AssetModels`, `DashboardModels`, `AuditModels` e i relativi enum del
+  client rispecchiano solo il contratto JSON dell'API; le regole di dominio restano nel
+  backend.
 - Lista ticket con filtri server-side (`status`, `priority`, `assignedToMe`, `search`),
   dettaglio con commenti e allegati, creazione con validazione di presentazione. I
   controlli client non sostituiscono mai le regole del server.
 - Assegnazione, cambio stato (con note di risoluzione quando richieste) e upload allegati
   sono mostrati solo ad Admin/Tecnico o ai ruoli autorizzati; il server ricontrolla
   comunque ruoli, visibilità e stato del ticket (un ticket chiuso è di sola lettura).
+- Inventario asset con filtri server-side (`status`, `category`, `assignedToMe`, `search`),
+  dettaglio, creazione Admin, assegnazione/rimozione e cambio stato per Admin/Tecnico.
+  UtenteBase vede solo i propri asset e ha una vista di sola lettura; un asset dismesso è
+  di sola lettura anche per Admin/Tecnico. L'elenco utenti per l'assegnazione segue i
+  permessi dell'API (Admin tutti, Tecnico solo tecnici).
+- Dashboard con i KPI restituiti da `GET /api/dashboard/summary` e la tabella dei ticket
+  aperti più vecchi: nessun conteggio viene ricalcolato nel browser.
+- Audit con filtri per azione, tipo risorsa, attore, ID risorsa e intervallo date,
+  paginazione 10/25/50/100, metadati JSON richiudibili e link a ticket/asset. Il client non
+  espone operazioni di modifica o cancellazione.
 - Componenti riusabili in `Shared/`: `TicketStatusBadge`, `TicketPriorityBadge`,
-  `InlineAlert`, `FieldErrors`. Il download degli allegati usa
-  `wwwroot/js/download.js` e `DotNetStreamReference`.
+  `AssetStatusBadge`, `StatCard`, `InlineAlert`, `FieldErrors`. Il download degli allegati
+  usa `wwwroot/js/download.js` e `DotNetStreamReference`.
 - `TokenRefresher` serializza i refresh, salva la nuova coppia ruotata e cancella la
   sessione se il refresh token è scaduto o rifiutato.
 - `TokenAuthenticationStateProvider` costruisce l'identità per la UI; non è una fonte di
@@ -587,8 +601,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   messaggio azionabile.
 - Stato attuale: **57 test unitari + 38 test di integrazione**, tutti verdi.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
-  frontend, che è verificato con smoke test manuale di autenticazione e area Ticket
-  (creazione, commenti, assegnazione, cambio stato, allegati e visibilità per ruolo).
+  frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
+  inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
+  riservate ad Admin e Tecnico.
 - La CI esistente resta volutamente limitata ai test unitari. L'esecuzione automatica
   dei test di integrazione richiede un servizio PostgreSQL e va trattata come job separato.
 
@@ -723,7 +738,6 @@ Prima di considerare concluso un task:
 
 ## 19. Idee future (solo se richieste)
 
-- Completare le pagine Asset, Dashboard e Audit nel frontend Blazor.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito (Render/Railway/Fly.io) con database gestito.
 

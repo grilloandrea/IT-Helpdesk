@@ -1,0 +1,8 @@
+<span class="badge asset-badge asset-status-@AssetDisplay.StatusCssSuffix(Status)">
+    @AssetDisplay.StatusLabel(Status)
+</span>
+
+@code {
+    [Parameter]
+    public AssetStatus Status { get; set; }
+}

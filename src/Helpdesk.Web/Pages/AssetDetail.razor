@@ -1,0 +1,385 @@
+@page "/assets/{Id:guid}"
+@attribute [Authorize]
+@inject HelpdeskApiClient Api
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Dettaglio asset</PageTitle>
+
+<section class="page page-wide">
+    @if (_loading && _asset is null)
+    {
+        <LoadingPanel Text="Caricamento asset..." />
+    }
+    else if (!string.IsNullOrWhiteSpace(_loadError))
+    {
+        <PageMessage Title="Asset non disponibile" Message="@_loadError">
+            <button type="button" class="btn btn-primary" @onclick="LoadAsync">Riprova</button>
+            <a class="btn btn-ghost" href="/assets">Torna all'inventario</a>
+        </PageMessage>
+    }
+    else if (_asset is not null)
+    {
+        <header class="page-header">
+            <div>
+                <span class="eyebrow">Asset @_asset.AssetTag</span>
+                <h1>@_asset.Name</h1>
+                <div class="badge-list detail-badges">
+                    <AssetStatusBadge Status="_asset.Status" />
+                    <span class="badge">@AssetDisplay.CategoryLabel(_asset.Category)</span>
+                </div>
+            </div>
+            <div class="page-actions">
+                <a class="btn btn-ghost" href="/assets">Torna all'inventario</a>
+            </div>
+        </header>
+
+        <InlineAlert Variant="success" Message="@_successMessage" />
+
+        @if (IsRetired)
+        {
+            <InlineAlert Variant="warning"
+                         Message="L'asset è dismesso: assegnazione e cambio stato non sono disponibili." />
+        }
+
+        <div class="detail-grid">
+            <div class="detail-main">
+                <article class="card">
+                    <h2>Dettagli</h2>
+                    <dl class="meta-list">
+                        <dt>Asset tag</dt>
+                        <dd class="mono">@_asset.AssetTag</dd>
+                        <dt>Nome</dt>
+                        <dd>@_asset.Name</dd>
+                        <dt>Categoria</dt>
+                        <dd>@AssetDisplay.CategoryLabel(_asset.Category)</dd>
+                        <dt>Stato</dt>
+                        <dd><AssetStatusBadge Status="_asset.Status" /></dd>
+                        <dt>Produttore</dt>
+                        <dd>@OrDash(_asset.Manufacturer)</dd>
+                        <dt>Modello</dt>
+                        <dd>@OrDash(_asset.Model)</dd>
+                        <dt>Numero di serie</dt>
+                        <dd class="mono">@OrDash(_asset.SerialNumber)</dd>
+                        <dt>Data di acquisto</dt>
+                        <dd>@AssetDisplay.FormatDate(_asset.PurchaseDate)</dd>
+                        <dt>Assegnato a</dt>
+                        <dd>
+                            @if (!string.IsNullOrWhiteSpace(_asset.AssignedToName))
+                            {
+                                @_asset.AssignedToName
+                            }
+                            else
+                            {
+                                <span class="muted">Non assegnato</span>
+                            }
+                        </dd>
+                        <dt>Assegnato il</dt>
+                        <dd>@AssetDisplay.FormatDate(_asset.AssignedAtUtc)</dd>
+                        <dt>Creato il</dt>
+                        <dd>@AssetDisplay.FormatDate(_asset.CreatedAtUtc)</dd>
+                        <dt>ID</dt>
+                        <dd class="ticket-id">@_asset.Id</dd>
+                    </dl>
+
+                    @if (!_canManage)
+                    {
+                        <p class="muted small asset-note">
+                            Sola lettura: assegnazione e cambio stato sono riservati ad Admin e Tecnici.
+                        </p>
+                    }
+                </article>
+            </div>
+
+            <aside class="detail-side">
+                @if (_canManage && !IsRetired)
+                {
+                    <article class="card">
+                        <h2>Assegnazione</h2>
+
+                        <InlineAlert Message="@_assignmentError" />
+
+                        @if (_asset.AssignedToUserId is not null)
+                        {
+                            <p class="current-assignee">
+                                Attualmente assegnato a
+                                <strong>@(_asset.AssignedToName ?? "utente selezionato")</strong>.
+                            </p>
+                            <form @onsubmit="SubmitUnassignAsync" @onsubmit:preventDefault="true">
+                                <div class="form-actions">
+                                    <button type="submit" class="btn btn-ghost" disabled="@_savingAssignment">
+                                        @(_savingAssignment ? "Rimozione..." : "Rimuovi assegnazione")
+                                    </button>
+                                </div>
+                            </form>
+                            <hr class="section-divider" />
+                        }
+
+                        <form @onsubmit="SubmitAssignmentAsync" @onsubmit:preventDefault="true">
+                            <div class="form-field">
+                                <label for="asset-assignee">Dipendente</label>
+                                <select id="asset-assignee" @bind="_assignmentSelection">
+                                    <option value="">Seleziona un dipendente</option>
+                                    @foreach (var user in _users)
+                                    {
+                                        <option value="@user.Id">@user.FullName — @user.Email</option>
+                                    }
+                                </select>
+                                <span class="form-hint">
+                                    L'assegnazione imposta lo stato su "Assegnato". L'elenco utenti
+                                    segue i permessi del tuo ruolo.
+                                </span>
+                                <InlineAlert Message="@_usersError" />
+                                @if (!string.IsNullOrWhiteSpace(_usersError))
+                                {
+                                    <button type="button" class="btn btn-ghost btn-small" @onclick="LoadUsersAsync">
+                                        Ricarica utenti
+                                    </button>
+                                }
+                            </div>
+                            <div class="form-actions">
+                                <button type="submit" class="btn btn-primary" disabled="@_savingAssignment">
+                                    @(_savingAssignment ? "Assegnazione..." : "Assegna")
+                                </button>
+                            </div>
+                        </form>
+                    </article>
+
+                    <article class="card">
+                        <h2>Cambia stato</h2>
+                        <form @onsubmit="SubmitStatusAsync" @onsubmit:preventDefault="true">
+                            <div class="form-field">
+                                <label for="asset-status">Nuovo stato</label>
+                                <select id="asset-status" @bind="_statusSelection">
+                                    <option value="">Seleziona uno stato</option>
+                                    @foreach (var status in AssetDisplay.EditableStatuses)
+                                    {
+                                        <option value="@status">@AssetDisplay.StatusLabel(status)</option>
+                                    }
+                                </select>
+                                <span class="form-hint">
+                                    Per assegnare l'asset usa il form di assegnazione: lo stato
+                                    "Assegnato" non è selezionabile qui.
+                                </span>
+                                <InlineAlert Message="@_statusError" />
+                            </div>
+                            <div class="form-actions">
+                                <button type="submit" class="btn btn-primary" disabled="@_savingStatus">
+                                    @(_savingStatus ? "Aggiornamento..." : "Aggiorna stato")
+                                </button>
+                            </div>
+                        </form>
+                    </article>
+                }
+            </aside>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter]
+    public Guid Id { get; set; }
+
+    private AssetRecord? _asset;
+    private IReadOnlyList<UserSummary> _users = Array.Empty<UserSummary>();
+    private bool _loading = true;
+    private bool _canManage;
+    private string? _loadError;
+    private string? _usersError;
+
+    private string _assignmentSelection = string.Empty;
+    private string _statusSelection = string.Empty;
+
+    private bool _savingAssignment;
+    private bool _savingStatus;
+    private string? _assignmentError;
+    private string? _statusError;
+    private string? _successMessage;
+
+    private bool IsRetired => _asset?.Status == AssetStatus.Retired;
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+
+        try
+        {
+            var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            _canManage = state.User.IsInRole(AppRoles.Admin) || state.User.IsInRole(AppRoles.Technician);
+
+            _asset = await Api.GetAssetAsync(Id);
+            _users = Array.Empty<UserSummary>();
+            _usersError = null;
+            SyncFormState();
+
+            if (_canManage && !IsRetired)
+            {
+                await LoadUsersAsync();
+            }
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _loadError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task LoadUsersAsync()
+    {
+        _usersError = null;
+
+        try
+        {
+            _users = await Api.GetUsersAsync();
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _usersError = ApiErrorText.Describe(exception);
+        }
+    }
+
+    private void SyncFormState()
+    {
+        if (_asset is null)
+        {
+            return;
+        }
+
+        _statusSelection = AssetDisplay.EditableStatuses.Contains(_asset.Status)
+            ? _asset.Status.ToString()
+            : string.Empty;
+        _assignmentSelection = _asset.AssignedToUserId?.ToString() ?? string.Empty;
+    }
+
+    private async Task RefreshAssetAsync()
+    {
+        _asset = await Api.GetAssetAsync(Id);
+        SyncFormState();
+    }
+
+    private async Task SubmitAssignmentAsync()
+    {
+        _assignmentError = null;
+
+        if (!Guid.TryParse(_assignmentSelection, out var userId) || userId == Guid.Empty)
+        {
+            _assignmentError = "Seleziona un dipendente.";
+            return;
+        }
+
+        if (_asset?.AssignedToUserId == userId)
+        {
+            _assignmentError = "L'asset è già assegnato a questo dipendente.";
+            return;
+        }
+
+        _savingAssignment = true;
+        _successMessage = null;
+
+        try
+        {
+            await Api.AssignAssetAsync(Id, userId);
+            await RefreshAssetAsync();
+
+            var user = _users.FirstOrDefault(item => item.Id == userId);
+            _successMessage = user is null
+                ? "Asset assegnato."
+                : $"Asset assegnato a {user.FullName}.";
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _assignmentError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _savingAssignment = false;
+        }
+    }
+
+    private async Task SubmitUnassignAsync()
+    {
+        _assignmentError = null;
+        _savingAssignment = true;
+        _successMessage = null;
+
+        try
+        {
+            await Api.UnassignAssetAsync(Id);
+            await RefreshAssetAsync();
+            _successMessage = "Assegnazione rimossa.";
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _assignmentError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _savingAssignment = false;
+        }
+    }
+
+    private async Task SubmitStatusAsync()
+    {
+        _statusError = null;
+
+        if (_asset is null)
+        {
+            return;
+        }
+
+        if (!Enum.TryParse<AssetStatus>(_statusSelection, out var target)
+            || !AssetDisplay.EditableStatuses.Contains(target))
+        {
+            _statusError = "Seleziona uno stato valido.";
+            return;
+        }
+
+        if (target == _asset.Status)
+        {
+            _statusError = "Seleziona uno stato diverso da quello attuale.";
+            return;
+        }
+
+        _savingStatus = true;
+        _successMessage = null;
+
+        try
+        {
+            await Api.UpdateAssetStatusAsync(Id, target);
+            await RefreshAssetAsync();
+            _successMessage = $"Stato aggiornato: {AssetDisplay.StatusLabel(target)}.";
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _statusError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _savingStatus = false;
+        }
+    }
+
+    private static string OrDash(string? value)
+        => string.IsNullOrWhiteSpace(value) ? "—" : value;
+}

@@ -1,8 +1,152 @@
 @page "/dashboard"
-@attribute [Authorize(Roles = "Admin,Tecnico")]
+@attribute [Authorize(Roles = AppRoles.Managers)]
+@inject HelpdeskApiClient Api
 
 <PageTitle>Dashboard</PageTitle>
 
-<PagePlaceholder Title="Dashboard"
-                 Description="KPI e riepiloghi saranno collegati alla query dashboard già esposta dalle API."
-                 Message="La dashboard completa sarà implementata nello step successivo. Questo collegamento è visibile solo ai ruoli Admin e Tecnico." />
+<section class="page page-wide">
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">Panoramica</span>
+            <h1>Dashboard</h1>
+            <p>KPI aggregati di ticket e asset restituiti dall'API, senza ricalcoli nel browser.</p>
+        </div>
+        <div class="page-actions">
+            <button type="button" class="btn btn-ghost" @onclick="LoadAsync" disabled="@_loading">
+                @(_loading ? "Aggiornamento..." : "Aggiorna")
+            </button>
+        </div>
+    </header>
+
+    @if (_summary is null && _loading)
+    {
+        <LoadingPanel Text="Caricamento dashboard..." />
+    }
+    else if (_summary is null)
+    {
+        <InlineAlert Message="@_error" />
+        <div class="form-actions">
+            <button type="button" class="btn btn-primary" @onclick="LoadAsync">Riprova</button>
+        </div>
+    }
+    else
+    {
+        <InlineAlert Message="@_error" />
+
+        <section class="dashboard-section">
+            <div class="section-heading">
+                <h2>Ticket</h2>
+                <a class="text-link" href="/tickets">Apri l'elenco</a>
+            </div>
+            <div class="stat-grid">
+                <StatCard Label="Ticket aperti" Value="_summary.OpenTickets" Hint="Non risolti e non chiusi" Tone="primary" />
+                <StatCard Label="Non assegnati" Value="_summary.UnassignedTickets" Hint="Aperti senza tecnico" Tone="warning" />
+                <StatCard Label="Risolti nelle 24 ore" Value="_summary.ResolvedLast24Hours" Hint="Aggiornati a Risolto" Tone="success" />
+                <StatCard Label="Inattivi" Value="_summary.InactiveTickets" Hint="Senza attività da oltre 30 giorni" Tone="danger" />
+            </div>
+        </section>
+
+        <section class="dashboard-section">
+            <div class="section-heading">
+                <h2>Asset</h2>
+                <a class="text-link" href="/assets">Apri l'inventario</a>
+            </div>
+            <div class="stat-grid">
+                <StatCard Label="Assegnati" Value="_summary.AssignedAssets" Hint="Con un dipendente" Tone="primary" />
+                <StatCard Label="Disponibili" Value="_summary.AvailableAssets" Hint="Pronti per l'assegnazione" Tone="success" />
+                <StatCard Label="In riparazione" Value="_summary.UnderRepairAssets" Hint="In manutenzione" Tone="warning" />
+            </div>
+        </section>
+
+        <article class="card">
+            <div class="card-header-row">
+                <h2>Ticket aperti più vecchi</h2>
+                <span class="muted small">Ordinati dal server per data di creazione</span>
+            </div>
+
+            @if (_summary.OldestOpenTickets.Count == 0)
+            {
+                <p class="muted">Nessun ticket aperto al momento.</p>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Ticket</th>
+                                <th scope="col">Stato</th>
+                                <th scope="col">Priorità</th>
+                                <th scope="col">Proprietario</th>
+                                <th scope="col">Assegnato a</th>
+                                <th scope="col">Creato il</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var ticket in _summary.OldestOpenTickets)
+                            {
+                                <tr>
+                                    <td>
+                                        <a class="ticket-title" href="@($"/tickets/{ticket.Id}")">@ticket.Title</a>
+                                        <span class="ticket-id">#@TicketDisplay.ShortId(ticket.Id)</span>
+                                    </td>
+                                    <td><TicketStatusBadge Status="ticket.Status" /></td>
+                                    <td><TicketPriorityBadge Priority="ticket.Priority" /></td>
+                                    <td>@ticket.CreatedByName</td>
+                                    <td>
+                                        @if (!string.IsNullOrWhiteSpace(ticket.AssignedToName))
+                                        {
+                                            @ticket.AssignedToName
+                                        }
+                                        else
+                                        {
+                                            <span class="muted">Non assegnato</span>
+                                        }
+                                    </td>
+                                    <td class="nowrap">@TicketDisplay.FormatDate(ticket.CreatedAtUtc)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </article>
+
+        <p class="muted small dashboard-note">
+            I valori provengono da <span class="mono">GET /api/dashboard/summary</span> e non
+            vengono ricalcolati nel browser. La soglia degli inattivi è quella configurata
+            dall'API (30 giorni).
+        </p>
+    }
+</section>
+
+@code {
+    private DashboardSummary? _summary;
+    private bool _loading = true;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+
+        try
+        {
+            _summary = await Api.GetDashboardSummaryAsync();
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            _error = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

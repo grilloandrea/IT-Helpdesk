@@ -7,9 +7,8 @@
         <span class="eyebrow">Portfolio · .NET 10</span>
         <h1>IT Helpdesk &amp; Asset Ticketing</h1>
         <p>
-            Gestisci il ciclo di vita dei ticket: creazione, filtri, commenti, assegnazione,
-            cambio stato e allegati. Asset, dashboard e audit saranno aggiunti negli step
-            successivi.
+            Gestisci ticket, inventario hardware, assegnazioni, KPI e audit trail. Il client
+            mostra le azioni in base al ruolo, ma ogni richiesta viene autorizzata dal server.
         </p>
 
         <AuthorizeView>
@@ -56,16 +55,19 @@
     <article class="card">
         <span class="card-icon">AS</span>
         <h2>Asset</h2>
-        <p>Inventario e assegnazioni: la shell è pronta, la pagina completa arriverà dopo.</p>
-        <a class="text-link" href="/assets">Pagina in arrivo</a>
+        <p>Inventario con filtri, dettaglio, creazione riservata agli Admin, assegnazioni e cambio stato.</p>
+        <a class="text-link" href="/assets">Apri l'inventario</a>
     </article>
 
     <article class="card">
         <span class="card-icon">AU</span>
-        <h2>Ruoli e audit</h2>
-        <p>Dashboard e audit restano visibili solo ai ruoli previsti, senza considerare il client come autorità.</p>
-        <AuthorizeView Roles="Admin,Tecnico">
-            <a class="text-link" href="/dashboard">Dashboard in arrivo</a>
+        <h2>Dashboard e audit</h2>
+        <p>KPI aggregati per Admin e Tecnici; audit trail paginato e filtrabile solo per gli Admin.</p>
+        <AuthorizeView Roles="@AppRoles.Managers">
+            <a class="text-link" href="/dashboard">Apri la dashboard</a>
+        </AuthorizeView>
+        <AuthorizeView Roles="@AppRoles.Admin">
+            <a class="text-link" href="/audit">Consulta l'audit</a>
         </AuthorizeView>
     </article>
 </section>

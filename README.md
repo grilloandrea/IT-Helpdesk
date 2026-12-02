@@ -53,7 +53,7 @@ IT-Helpdesk/
 │   ├── Helpdesk.Application/      # CQRS (MediatR), DTO, validatori, audit, interfacce
 │   ├── Helpdesk.Infrastructure/   # EF Core, PostgreSQL, Identity, JWT, email, storage allegati, seed
 │   ├── Helpdesk.Api/              # Web API, controller, middleware, Swagger
-│   ├── Helpdesk.Web/              # Blazor WebAssembly: autenticazione e area ticket
+│   ├── Helpdesk.Web/              # Blazor WebAssembly: ticket, asset, dashboard e audit
 │   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
 ├── tests/
 │   ├── Helpdesk.UnitTests/         # xUnit: dominio e validatori
@@ -215,13 +215,61 @@ La creazione applica una validazione client solo di presentazione e mostra gli e
 FluentValidation/`ProblemDetails` per campo restituiti dal server. Le regole di dominio
 non vengono duplicate nel client.
 
-Componenti principali:
+### Area Asset
+
+Pagine disponibili:
+
+- `/assets`: inventario con filtri server-side per stato, categoria, “solo assegnati a
+  me” e ricerca su nome, asset tag e numero di serie, con stati di caricamento, inventario
+  vuoto ed errore;
+- `/assets/new`: creazione riservata agli Admin, con asset tag, nome, categoria,
+  produttore, modello, numero di serie e data di acquisto facoltativa;
+- `/assets/{id}`: dettaglio con stato, categoria, dati hardware, assegnatario, date e ID.
+
+Azioni disponibili:
+
+- assegnazione a un dipendente e rimozione dell'assegnazione per Admin e Tecnico, con
+  selezione utente tramite `GET /api/users`;
+- cambio stato tra “Disponibile”, “In riparazione” e “Dismesso” per Admin e Tecnico;
+  l'assegnazione usa l'endpoint dedicato e imposta lo stato “Assegnato”;
+- UtenteBase vede solo gli asset a lui assegnati e ha una vista di sola lettura;
+- un asset dismesso è di sola lettura anche per Admin e Tecnico, mentre il server continua
+  a rifiutare le transizioni non ammesse.
+
+L'elenco utenti per l'assegnazione segue i permessi dell'API: un Admin vede tutti gli
+utenti, un Tecnico vede solo i tecnici. La regola è applicata dal server e non viene
+duplicata nel client.
+
+### Dashboard
+
+La pagina `/dashboard` è visibile ad Admin e Tecnico e mostra i KPI restituiti da
+`GET /api/dashboard/summary`: ticket aperti, non assegnati, risolti nelle ultime 24 ore,
+inattivi, asset assegnati, disponibili e in riparazione. La tabella dei ticket aperti più
+vecchi arriva dallo stesso DTO. I valori non vengono ricalcolati nel browser; il pulsante
+“Aggiorna” ripete la chiamata all'API.
+
+### Audit trail
+
+La pagina `/audit` è riservata agli Admin e collega l'endpoint `GET /api/audit`:
+
+- filtri per azione, tipo risorsa, attore, ID risorsa e intervallo di date;
+- paginazione con dimensione 10, 25, 50 o 100 eventi;
+- metadati JSON consultabili in un pannello richiudibile, senza modificarli;
+- collegamenti diretti al ticket o all'asset quando la risorsa esiste ancora.
+
+L'audit resta append-only: il frontend non espone operazioni di modifica o cancellazione.
+
+Componenti e servizi principali:
 
 - `Services/HelpdeskApiClient.cs`: client tipizzato centralizzato con bearer token,
   retry dopo refresh e mapping dei `ProblemDetails` in `ApiException`;
 - `Pages/Tickets.razor`, `Pages/TicketCreate.razor`, `Pages/TicketDetail.razor`;
-- `Shared/TicketStatusBadge.razor`, `TicketPriorityBadge.razor`, `InlineAlert.razor`,
-  `FieldErrors.razor`;
+- `Pages/Assets.razor`, `Pages/AssetCreate.razor`, `Pages/AssetDetail.razor`;
+- `Pages/Dashboard.razor`, `Pages/Audit.razor`;
+- `Models/TicketModels.cs`, `AssetModels.cs`, `DashboardModels.cs`, `AuditModels.cs` e
+  relativi helper di presentazione (`TicketDisplay`, `AssetDisplay`, `AuditDisplay`);
+- `Shared/TicketStatusBadge.razor`, `TicketPriorityBadge.razor`, `AssetStatusBadge.razor`,
+  `StatCard.razor`, `InlineAlert.razor`, `FieldErrors.razor`;
 - `wwwroot/js/download.js`: download dei file tramite stream Blazor.
 
 ![Frontend: elenco ticket con filtri](docs/web-tickets-list.png)
@@ -229,6 +277,16 @@ Componenti principali:
 ![Frontend: dettaglio ticket con commenti, allegati e azioni](docs/web-ticket-detail.png)
 
 ![Frontend: creazione ticket](docs/web-ticket-create.png)
+
+![Frontend: inventario asset con filtri](docs/web-assets-list.png)
+
+![Frontend: creazione asset riservata agli Admin](docs/web-asset-create.png)
+
+![Frontend: dettaglio asset con assegnazione e cambio stato](docs/web-asset-detail.png)
+
+![Frontend: dashboard con KPI aggregati](docs/web-dashboard.png)
+
+![Frontend: audit trail con filtri e paginazione](docs/web-audit.png)
 
 L'URL dell'API è configurato in un solo punto, `src/Helpdesk.Web/wwwroot/appsettings.json`:
 
@@ -268,7 +326,7 @@ su visibilità e operazioni consentite.
 | PUT | `/api/assets/{id}/assign` | Admin, Tecnico | Assegna asset a dipendente |
 | PUT | `/api/assets/{id}/unassign` | Admin, Tecnico | Rimuove assegnazione |
 | PUT | `/api/assets/{id}/status` | Admin, Tecnico | Disponibile / In riparazione / Dismesso |
-| GET | `/api/users?role=Tecnico` | Admin, Tecnico | Elenco utenti |
+| GET | `/api/users` | Admin, Tecnico | Elenco utenti (Admin tutti, Tecnico solo tecnici; filtro `role`) |
 | GET | `/api/dashboard/summary` | Admin, Tecnico | KPI aggregati |
 | GET | `/api/audit` | Admin | Audit trail paginato con filtri |
 
@@ -506,8 +564,9 @@ Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshTok
 eventi di audit, composizione del provider email e `MaintenanceRunner` con
 `IEmailService` fake. Nessun test apre connessioni SMTP o usa file system reale.
 Il progetto Web viene compilato dalla soluzione e dalla CI; in questo step non ha una
-suite automatizzata, ma è coperto dallo smoke test manuale dell'autenticazione e dell'area
-ticket (creazione, commenti, assegnazione, cambio stato e allegati).
+suite automatizzata, ma è coperto dallo smoke test manuale di autenticazione, area ticket,
+inventario asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
+riservate ad Admin e Tecnico.
 
 ### Test di integrazione
 
@@ -579,7 +638,6 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 
 ## Prossimi passi (idee per il portfolio)
 
-- Completare le pagine Asset, Dashboard e Audit del frontend.
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
 - Deploy gratuito su Render/Railway/Fly.io + database gestito.
 

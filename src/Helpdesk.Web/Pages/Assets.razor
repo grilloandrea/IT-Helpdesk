@@ -1,8 +1,255 @@
 @page "/assets"
 @attribute [Authorize]
+@inject HelpdeskApiClient Api
 
 <PageTitle>Asset</PageTitle>
 
-<PagePlaceholder Title="Asset"
-                 Description="La shell è pronta per collegare inventario, assegnazioni e stati degli asset."
-                 Message="La pagina completa degli asset sarà implementata nello step successivo. Il server resta l'autorità su ruoli e visibilità." />
+<section class="page page-wide">
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">Inventario</span>
+            <h1>Asset</h1>
+            <p>
+                Inventario hardware visibile al tuo ruolo. Visibilità e filtri sono applicati
+                dal server; UtenteBase vede solo gli asset a lui assegnati.
+            </p>
+        </div>
+        <div class="page-actions">
+            <AuthorizeView Roles="@AppRoles.Admin" Context="adminActions">
+                <a class="btn btn-primary" href="/assets/new">Nuovo asset</a>
+            </AuthorizeView>
+        </div>
+    </header>
+
+    <form class="ticket-filters card" @onsubmit="ApplyFiltersAsync" @onsubmit:preventDefault="true">
+        <div class="filter-grid">
+            <div class="form-field">
+                <label for="asset-status-filter">Stato</label>
+                <select id="asset-status-filter" @bind="_statusFilter" @bind:after="LoadAsync">
+                    <option value="">Tutti gli stati</option>
+                    @foreach (var status in AssetDisplay.Statuses)
+                    {
+                        <option value="@status">@AssetDisplay.StatusLabel(status)</option>
+                    }
+                </select>
+            </div>
+
+            <div class="form-field">
+                <label for="asset-category-filter">Categoria</label>
+                <select id="asset-category-filter" @bind="_categoryFilter" @bind:after="LoadAsync">
+                    <option value="">Tutte le categorie</option>
+                    @foreach (var category in AssetDisplay.Categories)
+                    {
+                        <option value="@category">@AssetDisplay.CategoryLabel(category)</option>
+                    }
+                </select>
+            </div>
+
+            <AuthorizeView Roles="@AppRoles.Managers" Context="managerFilters">
+                <div class="form-field">
+                    <label for="asset-assignment-filter">Assegnazione</label>
+                    <select id="asset-assignment-filter"
+                            @bind="_assignmentFilter"
+                            @bind:after="LoadAsync">
+                        <option value="all">Tutti gli asset</option>
+                        <option value="mine">Solo assegnati a me</option>
+                    </select>
+                </div>
+            </AuthorizeView>
+
+            <div class="form-field filter-search">
+                <label for="asset-search-filter">Ricerca</label>
+                <div class="search-row">
+                    <input id="asset-search-filter"
+                           type="search"
+                           placeholder="Nome, asset tag o numero di serie"
+                           @bind="_search" />
+                    <button type="submit" class="btn btn-primary">Cerca</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="filter-actions">
+            <button type="button" class="btn btn-ghost btn-small" @onclick="ResetFiltersAsync">
+                Azzera filtri
+            </button>
+            <span class="muted small" role="status">
+                @if (_loading)
+                {
+                    <text>Aggiornamento inventario...</text>
+                }
+                else
+                {
+                    @CountLabel
+                }
+            </span>
+        </div>
+    </form>
+
+    @if (_loading && !_hasLoaded)
+    {
+        <LoadingPanel Text="Caricamento asset..." />
+    }
+    else
+    {
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <InlineAlert Message="@_error" />
+            <div class="form-actions">
+                <button type="button" class="btn btn-primary" @onclick="LoadAsync">Riprova</button>
+            </div>
+        }
+
+        @if (_assets.Count == 0 && !_loading && string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="card empty-state">
+                <h2>Nessun asset</h2>
+                <p>@EmptyMessage</p>
+                @if (HasActiveFilters)
+                {
+                    <button type="button" class="btn btn-ghost" @onclick="ResetFiltersAsync">
+                        Azzera i filtri
+                    </button>
+                }
+                else
+                {
+                    <AuthorizeView Roles="@AppRoles.Admin" Context="adminEmpty">
+                        <a class="btn btn-primary" href="/assets/new">Registra il primo asset</a>
+                    </AuthorizeView>
+                }
+            </div>
+        }
+        else if (_assets.Count > 0)
+        {
+            <div class="table-wrap card">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Asset</th>
+                            <th scope="col">Categoria</th>
+                            <th scope="col">Stato</th>
+                            <th scope="col">Assegnatario</th>
+                            <th scope="col">Modello</th>
+                            <th scope="col">Seriale</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var asset in _assets)
+                        {
+                            <tr>
+                                <td>
+                                    <a class="ticket-title" href="@($"/assets/{asset.Id}")">@asset.Name</a>
+                                    <span class="ticket-id">@asset.AssetTag</span>
+                                </td>
+                                <td>@AssetDisplay.CategoryLabel(asset.Category)</td>
+                                <td><AssetStatusBadge Status="asset.Status" /></td>
+                                <td>
+                                    @if (!string.IsNullOrWhiteSpace(asset.AssignedToName))
+                                    {
+                                        @asset.AssignedToName
+                                    }
+                                    else
+                                    {
+                                        <span class="muted">Non assegnato</span>
+                                    }
+                                </td>
+                                <td>@OrDash(asset.Model)</td>
+                                <td class="mono small">@OrDash(asset.SerialNumber)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    private IReadOnlyList<AssetRecord> _assets = Array.Empty<AssetRecord>();
+    private string _statusFilter = string.Empty;
+    private string _categoryFilter = string.Empty;
+    private string _assignmentFilter = "all";
+    private string _search = string.Empty;
+    private bool _loading = true;
+    private bool _hasLoaded;
+    private string? _error;
+    private int _loadVersion;
+
+    private bool HasActiveFilters =>
+        !string.IsNullOrWhiteSpace(_statusFilter)
+        || !string.IsNullOrWhiteSpace(_categoryFilter)
+        || _assignmentFilter != "all"
+        || !string.IsNullOrWhiteSpace(_search);
+
+    private string CountLabel => _assets.Count == 1
+        ? "1 asset trovato"
+        : $"{_assets.Count} asset trovati";
+
+    private string EmptyMessage => HasActiveFilters
+        ? "Nessun asset corrisponde ai filtri selezionati."
+        : "Non ci sono asset da mostrare per il tuo ruolo.";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task ApplyFiltersAsync() => await LoadAsync();
+
+    private async Task ResetFiltersAsync()
+    {
+        _statusFilter = string.Empty;
+        _categoryFilter = string.Empty;
+        _assignmentFilter = "all";
+        _search = string.Empty;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        _loading = true;
+        _error = null;
+
+        try
+        {
+            var assets = await Api.GetAssetsAsync(
+                ParseStatus(_statusFilter),
+                ParseCategory(_categoryFilter),
+                _assignmentFilter == "mine",
+                _search);
+
+            if (version != _loadVersion)
+            {
+                return;
+            }
+
+            _assets = assets;
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            if (version == _loadVersion)
+            {
+                _error = ApiErrorText.Describe(exception);
+            }
+        }
+        finally
+        {
+            if (version == _loadVersion)
+            {
+                _loading = false;
+                _hasLoaded = true;
+            }
+        }
+    }
+
+    private static AssetStatus? ParseStatus(string value)
+        => Enum.TryParse<AssetStatus>(value, out var status) ? status : null;
+
+    private static AssetCategory? ParseCategory(string value)
+        => Enum.TryParse<AssetCategory>(value, out var category) ? category : null;
+
+    private static string OrDash(string? value)
+        => string.IsNullOrWhiteSpace(value) ? "—" : value;
+}
