@@ -170,6 +170,90 @@ Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket i
 
 ---
 
+## Deploy pubblico
+
+L'applicazione è attiva su **Render Free + Neon PostgreSQL Free**:
+
+- **Applicazione e API**: <https://it-helpdesk-portfolio-2026.onrender.com>
+- **Health check**: <https://it-helpdesk-portfolio-2026.onrender.com/health>
+- **Database**: Neon PostgreSQL Free
+- **Worker**: in-process nel Web Service Render
+
+Il frontend Blazor è servito dalla stessa origine dell'API (`ApiBaseUrl: "/"`), quindi non
+esistono URL separati per frontend e API. Render termina HTTPS e applica il health check
+`/health`. Il servizio free va in standby dopo 15 minuti di inattività: la prima richiesta
+può richiedere circa un minuto.
+
+La procedura completa, con dettagli su Neon, Render, rollback e limiti, è in
+[`deploy/README.md`](deploy/README.md).
+
+### Smoke test live
+
+Il 2 dicembre 2026 sono stati eseguiti smoke test reali contro l'ambiente pubblico con
+`deploy/smoke-test.ps1`: **22 controlli superati** su health check, login, rotazione del
+refresh token, creazione ticket, autorizzazioni per ruolo, assegnazione, risoluzione,
+dashboard, audit e logout. Il Worker è configurato in-process; il suo ciclo viene scritto
+nei log Render (`Worker avviato`, riepilogo Console).
+
+Comando di riferimento, con soli segnaposto:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./deploy/smoke-test.ps1 `
+  -BaseUrl "https://it-helpdesk-portfolio-2026.onrender.com" `
+  -AdminEmail "admin@example.com" `
+  -AdminPassword "<password-admin>"
+```
+
+Non usare credenziali reali in README, issue, commit o chat. L'Admin bootstrap viene
+creato al primo avvio da variabili d'ambiente Render e la password non è nel repository.
+
+### Variabili di deploy
+
+| Variabile | Valore / note |
+|---|---|
+| `ConnectionStrings__DefaultConnection` | Connection string Neon diretta con SSL, mai nel repository |
+| `Jwt__Key` | Generata da Render con `generateValue`, almeno 32 caratteri |
+| `Jwt__Issuer` | `Helpdesk.Api` |
+| `Jwt__Audience` | `Helpdesk.Client` |
+| `Cors__AllowedOrigins__0` | `https://it-helpdesk-portfolio-2026.onrender.com` |
+| `Database__ApplyMigrationsOnStartup` | `true` |
+| `Database__SeedDemoData` | `false` |
+| `Database__BootstrapAdmin__Email` | `<admin-email>` |
+| `Database__BootstrapAdmin__Password` | `<password-admin>` |
+| `Worker__Enabled` | `true` |
+| `Worker__SummaryRecipient` | `<email-autorizzata>` |
+| `Email__Provider` | `Console`, nessun invio reale |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` |
+| `Attachments__StoragePath` | `/tmp/helpdesk-uploads` (effimero) |
+
+### Runbook
+
+1. Creare un progetto Neon e usare la connection string **diretta** con SSL.
+2. Creare il Blueprint Render dal repository e compilare le variabili `sync: false`.
+3. Attendere il deploy e verificare `/health`.
+4. Impostare la variabile GitHub `API_HEALTH_URL` con
+   `https://it-helpdesk-portfolio-2026.onrender.com/health`.
+5. Eseguire lo smoke test con segnaposto o credenziali temporanee, mai nel repository.
+6. Controllare nei log Render `Worker avviato` e il riepilogo Console del Worker.
+
+### Rollback
+
+- **Codice**: Render → Deploys → Rollback, oppure `git revert` e nuovo push.
+- **Database**: ripristinare un branch Neon precedente; le migrazioni EF Core sono in
+  avanti e non vengono annullate dal rollback del codice.
+- **Configurazione**: le variabili restano nel pannello Render e non nel repository.
+
+### Limiti del piano free
+
+- Render free: 512 MB, 0.1 CPU, standby dopo 15 minuti, 750 ore/mese, filesystem
+  effimero, nessun disco persistente e nessuna SLA.
+- Il Worker non è continuo: un heartbeat GitHub Actions lo risveglia una volta al giorno.
+- Gli allegati in `/tmp/helpdesk-uploads` si perdono a restart o redeploy.
+- Render free blocca le porte SMTP 25/465/587; il deploy usa il provider `Console`.
+- Neon Free: 1 GB di storage, 100 CU-ore/mese, 5 GB di egress e scale-to-zero.
+
+---
+
 ## Frontend Blazor WebAssembly
 
 `src/Helpdesk.Web` è il frontend, realizzato con Blazor WebAssembly .NET 10 e CSS
@@ -641,7 +725,7 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 ## Prossimi passi (idee per il portfolio)
 
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
-- Attivare il deploy Render/Neon già predisposto (`deploy/README.md`) e completare URL e runbook dopo il primo deploy reale.
+- Storage oggetti gratuito per allegati persistenti e SMTP compatibile con il piano free.
 
 ---
 

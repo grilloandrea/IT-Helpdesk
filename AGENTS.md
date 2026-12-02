@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + configurazione di deploy Render/Neon predisposta (non ancora attiva) + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -765,10 +765,11 @@ Prima di considerare concluso un task:
 
 ---
 
-## 19. Deploy gratuito Render + Neon
+## 19. Deploy attivo Render + Neon
 
-Il deploy portfolio è predisposto ma **non ancora attivo**. La procedura completa è in
-`deploy/README.md`; `README.md` riceverà URL e runbook solo dopo il primo deploy reale.
+Il deploy portfolio è **attivo** su
+<https://it-helpdesk-portfolio-2026.onrender.com>. La procedura completa è in
+`deploy/README.md`; `README.md` contiene URL pubblico e runbook.
 
 Architettura:
 
@@ -776,6 +777,8 @@ Architettura:
 - **API + Worker in-process + frontend Blazor** nello stesso processo/dominio;
 - **Neon PostgreSQL Free** per il database;
 - HTTPS, health check `/health`, CORS same-origin e rollback Render.
+- URL pubblico: `https://it-helpdesk-portfolio-2026.onrender.com`; health:
+  `https://it-helpdesk-portfolio-2026.onrender.com/health`.
 
 Scelte obbligatorie di produzione:
 
@@ -796,7 +799,9 @@ Limiti da non nascondere:
 - Gli allegati in `/tmp` si perdono a restart/redeploy; per dati durevoli serve storage
   esterno o un piano a pagamento.
 - Neon Free: 1 GB, 100 CU-ore/mese, 5 GB egress, scale-to-zero.
-- Lo smoke test è in `deploy/smoke-test.ps1` e va eseguito solo dopo un deploy reale.
+- Lo smoke test è in `deploy/smoke-test.ps1`; il 2 dicembre 2026 ha superato 22 controlli
+  live su health, login, refresh, ticket, autorizzazioni per ruolo, dashboard, audit e logout.
+  Il ciclo Worker è verificabile nei log Render (`Worker avviato`, riepilogo Console).
 - Non inserire segreti in `render.yaml`, README, workflow o commit.
 
 ---
@@ -804,7 +809,6 @@ Limiti da non nascondere:
 ## 20. Idee future (solo se richieste)
 
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
-- Attivare il deploy Render/Neon e completare smoke test, README e runbook con URL reale.
 - Storage oggetti gratuito per allegati persistenti (R2/S3) e SMTP compatibile col piano free.
 
 Ogni voce va implementata come unità logica separata, con test e commit dedicato.

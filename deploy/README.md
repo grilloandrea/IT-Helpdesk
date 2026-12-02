@@ -7,6 +7,10 @@ locale. Il Dockerfile viene costruito da Render sui suoi server.
 > Questo è un deploy portfolio/demo. Non è una produzione con SLA: il servizio
 > Render free va in standby dopo 15 minuti di inattività, il filesystem è
 > effimero e il Worker gira solo mentre il Web Service è sveglio.
+>
+> **Stato:** attivo su <https://it-helpdesk-portfolio-2026.onrender.com>. Smoke test
+> live del 2 dicembre 2026: 22 controlli superati. Il ciclo Worker va verificato nei log
+> Render (`Worker avviato`, riepilogo Console).
 
 ## Architettura
 
