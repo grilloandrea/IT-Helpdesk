@@ -2,11 +2,16 @@ using Helpdesk.Application;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Infrastructure;
 using Helpdesk.Infrastructure.Persistence;
+using Helpdesk.Infrastructure.Security;
 using Helpdesk.Worker;
 using Helpdesk.Worker.Services;
 using Microsoft.Extensions.DependencyInjection;
 
 var builder = Host.CreateApplicationBuilder(args);
+
+var jwtSettings = builder.Configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>()
+    ?? new JwtSettings();
+jwtSettings.ValidateForEnvironment(builder.Environment.IsProduction());
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);

@@ -40,6 +40,7 @@ public static class DependencyInjection
             .AddEntityFrameworkStores<AppDbContext>();
 
         services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));
+        services.Configure<DatabaseOptions>(configuration.GetSection(DatabaseOptions.SectionName));
         services.AddEmailServices(configuration);
 
         var configuredStoragePath = configuration[$"{AttachmentStorageOptions.SectionName}:StoragePath"];

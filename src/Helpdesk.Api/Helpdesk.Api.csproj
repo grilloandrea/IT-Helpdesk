@@ -19,6 +19,13 @@
   <ItemGroup>
     <ProjectReference Include="..\Helpdesk.Application\Helpdesk.Application.csproj" />
     <ProjectReference Include="..\Helpdesk.Infrastructure\Helpdesk.Infrastructure.csproj" />
+    <ProjectReference Include="..\Helpdesk.Worker\Helpdesk.Worker.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The Worker is hosted in-process in production; its appsettings are not used there. -->
+    <Content Remove="..\Helpdesk.Worker\appsettings.json" />
+    <Content Remove="..\Helpdesk.Worker\appsettings.Development.json" />
   </ItemGroup>
 
 </Project>

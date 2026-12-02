@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + configurazione di deploy Render/Neon predisposta (non ancora attiva) + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -43,7 +43,8 @@ di business nei controller, niente dipendenze a pagamento.
 Vincoli:
 
 - **Non aggiornare MediatR oltre la 12.4.1**: dalla 13 la licenza non è più Apache 2.0.
-- **Niente Docker** e niente servizi a pagamento.
+- **Niente Docker in locale** e niente servizi a pagamento. È ammesso solo il `Dockerfile`
+  usato da Render per costruire il Web Service free nel cloud.
 - Il frontend usa solo Blazor WebAssembly e CSS custom: niente librerie UI a pagamento.
 - MailKit è open source ed è usato solo per SMTP; Console resta il default per sviluppo e test.
 - Non introdurre pacchetti se il framework .NET copre già il caso.
@@ -125,8 +126,10 @@ dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Po
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=helpdesk;Username=helpdesk_app;Password=ScegliUnaPasswordSicura!" --project src/Helpdesk.Worker
 ```
 
-Migrazioni e seed vengono applicati automaticamente all'avvio di API e Worker
-(`DbInitializer.InitializeAsync`), quindi il primo avvio crea schema e dati demo.
+Migrazioni e seed sono controllati da `Database:ApplyMigrationsOnStartup` e
+`Database:SeedDemoData`. In locale i default sono `true`: il primo avvio crea schema,
+ruoli e dati demo. In produzione il seed va disattivato e si usa
+`Database:BootstrapAdmin` per creare un solo Admin da variabili d'ambiente.
 La durata dei refresh token si configura con `Jwt:RefreshTokenExpiryDays` (default 14).
 La directory degli allegati si configura con `Attachments:StoragePath` (default `uploads`,
 relativa alla content root dell'API) ed è esclusa da Git. Il limite per file è 10 MB.
@@ -168,7 +171,7 @@ Queste credenziali sono volutamente nel repository (demo). Non riutilizzarle in 
 Helpdesk.Domain          → nessuna dipendenza
 Helpdesk.Application     → Domain (+ MediatR, FluentValidation, astrazioni EF Core)
 Helpdesk.Infrastructure  → Application (implementa le interfacce)
-Helpdesk.Api             → Application + Infrastructure (composition root)
+Helpdesk.Api             → Application + Infrastructure (+ Worker hosted in produzione)
 Helpdesk.Worker          → Application + Infrastructure (composition root)
 Helpdesk.Web             → solo HTTP verso l'API; nessun riferimento a Domain/Application/Infrastructure
 Helpdesk.UnitTests       → Domain + Application + Infrastructure + Worker (test del runner)
@@ -216,7 +219,8 @@ src/
 │   ├── Persistence/AppDbContext.cs      # IdentityDbContext + IApplicationDbContext
 │   ├── Persistence/Configurations/      # IEntityTypeConfiguration per entità (incluso AuditEvent)
 │   ├── Persistence/Migrations/          # generate, non modificare a mano
-│   ├── Persistence/DbInitializer.cs     # migrate + seed idempotente
+│   ├── Persistence/DbInitializer.cs     # migrate + ruoli + bootstrap admin/seed opzionale
+│   ├── Persistence/DatabaseOptions.cs   # migrazioni, seed demo e admin bootstrap
 │   ├── Persistence/Configurations/RefreshTokenConfiguration.cs
 │   ├── Identity/ApplicationUser.cs
 │   ├── Email/                           # EmailOptions, SmtpEmailService, selezione provider
@@ -229,16 +233,16 @@ src/
 │   ├── Contracts/Requests.cs            # body delle richieste HTTP
 │   ├── Middleware/ExceptionHandlingMiddleware.cs
 │   ├── Services/HttpContextCurrentUserService.cs
-│   ├── Program.cs                       # composition root + pipeline
+│   ├── Program.cs                       # composition root + pipeline + frontend statico + Worker hosted
 │   └── Helpdesk.Api.http                # esempi pronti per VS Code / Visual Studio
 ├── Helpdesk.Worker/
-│   ├── Program.cs                       # composition root + --run-once
-│   ├── DailyMaintenanceWorker.cs        # loop BackgroundService
+│   ├── Program.cs                       # composition root standalone + --run-once
+│   ├── DailyMaintenanceWorker.cs        # loop BackgroundService, riusato dall'API
 │   ├── Services/MaintenanceRunner.cs    # logica riusabile del ciclo
 │   ├── Services/SystemCurrentUserService.cs
 │   └── WorkerOptions.cs
 └── Helpdesk.Web/
-    ├── Program.cs                       # HttpClient, DI auth, base URL API
+    ├── Program.cs                       # HttpClient, DI auth, ApiBaseUrl assoluto o same-origin
     ├── App.razor                        # inizializzazione sessione + routing autorizzato
     ├── Layout/                          # MainLayout, NavMenu, LoginDisplay
     ├── Pages/                           # Home, Login, Account, Ticket*, Asset*, Dashboard, Audit
@@ -247,10 +251,15 @@ src/
     ├── Models/                          # contratti API ticket/asset/dashboard/audit e presentazione
     └── wwwroot/appsettings.json         # ApiBaseUrl (unica configurazione)
 
+Dockerfile                               # build Render: API + Worker in-process + Blazor statico
+render.yaml                              # blueprint Render Free
+deploy/                                  # runbook Render/Neon e smoke test PowerShell
+.github/workflows/worker-heartbeat.yml   # risveglio giornaliero del Worker su Render free
+
 tests/Helpdesk.UnitTests/
 ├── Domain/                              # regole di Ticket, TicketAttachment, Asset, RefreshToken, AuditEvent
 ├── Application/                         # validatori, handler con storage fake e audit
-├── Infrastructure/                      # composizione provider email e validazione SMTP
+├── Infrastructure/                      # composizione email/SMTP e validazione JWT
 └── Worker/                              # MaintenanceRunner con IEmailService fake
 
 tests/Helpdesk.IntegrationTests/
@@ -431,8 +440,8 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   `AddAuditEvents` crea la tabella omonima.
 - Le migrazioni sono generate con `dotnet ef` e **non vanno modificate a mano**.
   Sono escluse dalle regole di stile in `.editorconfig`.
-- `DbInitializer` deve restare idempotente: migra, crea i ruoli mancanti, crea gli utenti
-  mancanti e inserisce asset/ticket solo se le tabelle sono vuote.
+- `DbInitializer` deve restare idempotente: applica le migrazioni se abilitate, crea i
+  ruoli mancanti e crea l'Admin bootstrap o i dati demo in base a `DatabaseOptions`.
 - `AppDbContextFactory` serve a `dotnet ef` in design-time: non rimuoverlo.
 - La connection string è obbligatoria: `AddInfrastructure` fallisce subito se manca.
 
@@ -457,8 +466,15 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - `GET /api/audit` è riservato agli Admin, con filtri `action`, `resourceType`,
   `actorUserId`, `resourceId`, `fromUtc`, `toUtc` e paginazione `page`/`pageSize`
   (default 50, massimo 100).
-- `/health` è taggato `System`; il redirect `/` → `/swagger` è escluso dalla documentazione.
-- La policy CORS `Frontend` è permissiva per la demo: se si va in produzione va ristretta.
+- `/health` è taggato `System`; in Development il redirect `/` → `/swagger` è escluso
+  dalla documentazione. In Production l'API serve il frontend Blazor da `wwwroot` e usa
+  `MapFallbackToFile("index.html")` per le route SPA; `/api/*` e `/health` hanno precedenza.
+- In Production la chiave JWT viene validata all'avvio: deve essere presente, lunga almeno
+  32 caratteri e diversa dai valori di sviluppo.
+- La policy CORS `Frontend` usa `Cors:AllowedOrigins` e aggiunge automaticamente
+  `RENDER_EXTERNAL_URL` quando presente. Resta comunque ristretta alle origini configurate.
+- Dietro un reverse proxy va impostato `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` per
+  mantenere schema e redirect corretti.
 - L'avviso "Failed to determine the https port for redirect" con il profilo `http` è noto e
   innocuo.
 
@@ -473,7 +489,10 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   - `/dashboard` (Admin/Tecnico);
   - `/audit` (solo Admin, con filtri e paginazione).
 - `Program.cs` configura un `HttpClient` con `ApiBaseUrl` letto da
-  `wwwroot/appsettings.json`. I componenti non contengono URL API hardcoded.
+  `wwwroot/appsettings.json`. Sono supportati sia un URL assoluto (`http://localhost:5253`)
+  sia un valore same-origin (`/`), risolto contro l'indirizzo che ha servito Blazor. Nel
+  deploy Render l'immagine sovrascrive `appsettings.json` con `ApiBaseUrl: "/"`. I
+  componenti non contengono URL API hardcoded.
 - `AuthApiClient` gestisce login/refresh/logout; `HelpdeskApiClient` centralizza le
   chiamate autenticate, aggiunge il bearer, ritenta una volta dopo un refresh riuscito e
   traduce i `ProblemDetails` in `ApiException` con stato e errori per campo.
@@ -539,6 +558,15 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 
 - `DailyMaintenanceWorker` è un `BackgroundService` con `PeriodicTimer`.
 - La logica vera sta in `MaintenanceRunner`, riusata anche da `--run-once`.
+- Con `Worker:Enabled=true` l'API registra `MaintenanceRunner` e
+  `DailyMaintenanceWorker` in-process: è la modalità usata dal singolo Web Service Render.
+  Il Worker standalone resta disponibile per l'esecuzione locale.
+- Nel Worker hosted nell'API non esiste un utente HTTP: `HttpContextCurrentUserService`
+  restituisce valori nulli e gli eventi di audit hanno attore nullo. È accettabile per le
+  operazioni di sistema.
+- Su Render free il servizio va in standby dopo 15 minuti: il Worker non è continuo.
+  `.github/workflows/worker-heartbeat.yml` lo risveglia ogni giorno alle 08:00 UTC tramite
+  `/health` e `Worker:RunOnStartup=true`.
 - Ogni ciclo:
   1. chiude i ticket inattivi da più di `Worker:InactiveTicketDays` (default 30), salvo
      `DisableAutoClose`;
@@ -555,7 +583,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   Worker continua e ritenta al ciclo successivo. `--run-once` termina in errore se l'invio
   non riesce.
 - Opzioni in `WorkerOptions` e `src/Helpdesk.Worker/appsettings.json`:
-  `InactiveTicketDays`, `SummaryHourUtc`, `SummaryRecipient`, `RunOnStartup`,
+  `Enabled`, `InactiveTicketDays`, `SummaryHourUtc`, `SummaryRecipient`, `RunOnStartup`,
   `CheckIntervalMinutes`, `DisableAutoClose`.
 - `Worker:DisableAutoClose=true` e `Worker:SummaryHourUtc=0` isolano un test manuale
   dell'email.
@@ -576,7 +604,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
 - I test email usano fake di `IEmailService` o verificano solo configurazione/composizione;
   non aprono connessioni SMTP reali.
-- Esegui sempre l'intera suite unitaria: attualmente 57 test, tutti verdi in Debug e Release.
+- Esegui sempre l'intera suite unitaria: attualmente 61 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -599,7 +627,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **57 test unitari + 38 test di integrazione**, tutti verdi.
+- Stato attuale: **61 test unitari + 38 test di integrazione**, tutti verdi.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
   frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
   inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
@@ -727,7 +755,8 @@ Prima di considerare concluso un task:
 - Non usare `AppDbContext` nei controller o in Application.
 - Non modificare a mano migrazioni o snapshot generati.
 - Non aggiornare MediatR oltre 12.4.1.
-- Non aggiungere Docker, servizi a pagamento o dipendenze inutili.
+- Non aggiungere Docker locale, servizi a pagamento o dipendenze inutili. Il `Dockerfile`
+  Render è l'unica eccezione ammessa e non richiede Docker sul PC.
 - Non committare `appsettings` con segreti reali.
 - Non cambiare i line ending o riformattare l'intero repository.
 - Non riscrivere la storia pubblicata né fare force-push su `main`.
@@ -736,9 +765,46 @@ Prima di considerare concluso un task:
 
 ---
 
-## 19. Idee future (solo se richieste)
+## 19. Deploy gratuito Render + Neon
+
+Il deploy portfolio è predisposto ma **non ancora attivo**. La procedura completa è in
+`deploy/README.md`; `README.md` riceverà URL e runbook solo dopo il primo deploy reale.
+
+Architettura:
+
+- un solo **Render Web Service free** costruito dal `Dockerfile` remoto;
+- **API + Worker in-process + frontend Blazor** nello stesso processo/dominio;
+- **Neon PostgreSQL Free** per il database;
+- HTTPS, health check `/health`, CORS same-origin e rollback Render.
+
+Scelte obbligatorie di produzione:
+
+- `Database__ApplyMigrationsOnStartup=true` (una sola istanza Render);
+- `Database__SeedDemoData=false`: niente utenti, asset o ticket demo;
+- `Database__BootstrapAdmin__Email/Password`: unico Admin iniziale da variabili Render;
+- `Jwt__Key` generata da Render, almeno 32 caratteri; l'app rifiuta i valori di sviluppo;
+- `Worker__Enabled=true`, `Worker__RunOnStartup=true`, `Worker__SummaryHourUtc=7`;
+- `Email__Provider=Console` per evitare invii reali; Render free blocca SMTP 25/465/587;
+- `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`;
+- `Attachments__StoragePath=/tmp/helpdesk-uploads` (effimero).
+
+Limiti da non nascondere:
+
+- Render free: 512 MB, 0.1 CPU, standby dopo 15 minuti, 750 ore/mese, filesystem effimero,
+  nessun disco persistente, nessuna SLA. Il Worker non è continuo; l'heartbeat GitHub
+  Actions lo risveglia una volta al giorno.
+- Gli allegati in `/tmp` si perdono a restart/redeploy; per dati durevoli serve storage
+  esterno o un piano a pagamento.
+- Neon Free: 1 GB, 100 CU-ore/mese, 5 GB egress, scale-to-zero.
+- Lo smoke test è in `deploy/smoke-test.ps1` e va eseguito solo dopo un deploy reale.
+- Non inserire segreti in `render.yaml`, README, workflow o commit.
+
+---
+
+## 20. Idee future (solo se richieste)
 
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
-- Deploy gratuito (Render/Railway/Fly.io) con database gestito.
+- Attivare il deploy Render/Neon e completare smoke test, README e runbook con URL reale.
+- Storage oggetti gratuito per allegati persistenti (R2/S3) e SMTP compatibile col piano free.
 
 Ogni voce va implementata come unità logica separata, con test e commit dedicato.

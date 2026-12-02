@@ -19,4 +19,35 @@ public sealed class JwtSettings
     /// Refresh token lifetime. Refresh tokens are rotated on every use.
     /// </summary>
     public int RefreshTokenExpiryDays { get; set; } = 14;
+
+    /// <summary>
+    /// Rejects development keys in Production. Other environments (Development and
+    /// the integration test host) keep using the development defaults.
+    /// </summary>
+    public void ValidateForEnvironment(bool isProduction)
+    {
+        if (!isProduction)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(Issuer) || string.IsNullOrWhiteSpace(Audience))
+        {
+            throw new InvalidOperationException("Jwt:Issuer e Jwt:Audience devono essere configurati in produzione.");
+        }
+
+        if (string.IsNullOrWhiteSpace(Key) || Key.Length < 32)
+        {
+            throw new InvalidOperationException(
+                "Jwt:Key deve essere configurata con almeno 32 caratteri in produzione.");
+        }
+
+        if (Key.Contains("CHANGE_ME", StringComparison.OrdinalIgnoreCase)
+            || Key.Contains("change-me", StringComparison.OrdinalIgnoreCase)
+            || Key.Contains("development-signing-key", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Jwt:Key contiene un valore di sviluppo e non può essere usata in produzione.");
+        }
+    }
 }

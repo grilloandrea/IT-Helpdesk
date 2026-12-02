@@ -120,7 +120,9 @@ Per controllare la connection string salvata localmente:
 dotnet user-secrets list --project src/Helpdesk.Api
 ```
 
-Le migrazioni e il seed vengono applicati **automaticamente all'avvio** di API e Worker. In alternativa:
+Le migrazioni e il seed sono controllati da `Database:ApplyMigrationsOnStartup` e
+`Database:SeedDemoData` (default `true` in locale). In produzione il seed va disattivato e
+si usa `Database:BootstrapAdmin` per creare un solo Admin. In alternativa:
 
 ```powershell
 dotnet ef database update --project src/Helpdesk.Infrastructure
@@ -594,7 +596,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **57 test unitari + 38 test di integrazione**, tutti verdi.
+Stato attuale: **61 test unitari + 38 test di integrazione**, tutti verdi.
 
 ---
 
@@ -639,7 +641,7 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 ## Prossimi passi (idee per il portfolio)
 
 - Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
-- Deploy gratuito su Render/Railway/Fly.io + database gestito.
+- Attivare il deploy Render/Neon già predisposto (`deploy/README.md`) e completare URL e runbook dopo il primo deploy reale.
 
 ---
 

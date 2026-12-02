@@ -1,0 +1,60 @@
+services:
+  - type: web
+    name: it-helpdesk-portfolio-2026
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    maxShutdownDelaySeconds: 30
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ASPNETCORE_FORWARDEDHEADERS_ENABLED
+        value: "true"
+      - key: ConnectionStrings__DefaultConnection
+        sync: false
+      - key: Jwt__Issuer
+        value: Helpdesk.Api
+      - key: Jwt__Audience
+        value: Helpdesk.Client
+      - key: Jwt__Key
+        generateValue: true
+      - key: Jwt__ExpiryMinutes
+        value: "60"
+      - key: Jwt__RefreshTokenExpiryDays
+        value: "14"
+      - key: Cors__AllowedOrigins__0
+        value: https://it-helpdesk-portfolio-2026.onrender.com
+      - key: Email__Provider
+        value: Console
+      - key: Worker__Enabled
+        value: "true"
+      - key: Worker__InactiveTicketDays
+        value: "30"
+      - key: Worker__SummaryHourUtc
+        value: "7"
+      - key: Worker__SummaryRecipient
+        sync: false
+      - key: Worker__RunOnStartup
+        value: "true"
+      - key: Worker__CheckIntervalMinutes
+        value: "60"
+      - key: Worker__DisableAutoClose
+        value: "false"
+      - key: Database__ApplyMigrationsOnStartup
+        value: "true"
+      - key: Database__SeedDemoData
+        value: "false"
+      - key: Database__BootstrapAdmin__Email
+        sync: false
+      - key: Database__BootstrapAdmin__Password
+        sync: false
+      - key: Database__BootstrapAdmin__FirstName
+        value: Admin
+      - key: Database__BootstrapAdmin__LastName
+        value: Helpdesk
+      - key: Database__BootstrapAdmin__Department
+        value: IT
+      - key: Attachments__StoragePath
+        value: /tmp/helpdesk-uploads

@@ -6,7 +6,10 @@ using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Infrastructure;
 using Helpdesk.Infrastructure.Persistence;
 using Helpdesk.Infrastructure.Security;
+using Helpdesk.Worker;
+using Helpdesk.Worker.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
@@ -17,6 +20,18 @@ var builder = WebApplication.CreateBuilder(args);
 // ---------------------------------------------------------------------------
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);
+
+var workerOptions = builder.Configuration.GetSection(WorkerOptions.SectionName).Get<WorkerOptions>()
+    ?? new WorkerOptions();
+
+if (workerOptions.Enabled)
+{
+    // Render runs a single free Web Service. Host the maintenance loop in the
+    // API process so the Worker remains available without a second service.
+    builder.Services.Configure<WorkerOptions>(builder.Configuration.GetSection(WorkerOptions.SectionName));
+    builder.Services.AddSingleton<MaintenanceRunner>();
+    builder.Services.AddHostedService<DailyMaintenanceWorker>();
+}
 
 // The HTTP-specific current user implementation lives in the Api project.
 builder.Services.AddHttpContextAccessor();
@@ -69,6 +84,8 @@ builder.Services.AddSwaggerGen(options =>
 var jwtSettings = builder.Configuration.GetSection(JwtSettings.SectionName).Get<JwtSettings>()
     ?? new JwtSettings();
 
+jwtSettings.ValidateForEnvironment(builder.Environment.IsProduction());
+
 builder.Services
     .AddAuthentication(options =>
     {
@@ -93,7 +110,19 @@ builder.Services
 builder.Services.AddAuthorization();
 
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? ["http://localhost:5254"];
+    ?? [];
+
+var renderExternalUrl = Environment.GetEnvironmentVariable("RENDER_EXTERNAL_URL");
+if (!string.IsNullOrWhiteSpace(renderExternalUrl)
+    && Uri.TryCreate(renderExternalUrl, UriKind.Absolute, out var renderUri))
+{
+    allowedOrigins = [.. allowedOrigins, renderUri.GetLeftPart(UriPartial.Authority)];
+}
+
+allowedOrigins = allowedOrigins
+    .Where(origin => !string.IsNullOrWhiteSpace(origin))
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
 
 if (allowedOrigins.Length == 0)
 {
@@ -123,15 +152,29 @@ if (app.Environment.IsDevelopment())
     });
 }
 
+var serveFrontend = app.Environment.IsProduction();
+
 app.UseHttpsRedirection();
+
+if (serveFrontend)
+{
+    // In production the API also serves the published Blazor WebAssembly app.
+    app.UseDefaultFiles();
+
+    var contentTypeProvider = new FileExtensionContentTypeProvider();
+    contentTypeProvider.Mappings[".dat"] = "application/octet-stream";
+
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        ContentTypeProvider = contentTypeProvider
+    });
+}
+
 app.UseCors("Frontend");
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
-
-// "/" is a convenience redirect for humans, so it stays out of the API docs.
-app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 
 app.MapGet("/health", () => Results.Ok(new
 {
@@ -141,7 +184,18 @@ app.MapGet("/health", () => Results.Ok(new
     .WithTags("System")
     .WithSummary("Liveness probe used by hosting platforms.");
 
-// Apply migrations and seed demo data before accepting requests.
+if (serveFrontend)
+{
+    app.MapFallbackToFile("index.html");
+}
+else
+{
+    // Development keeps the API-only convenience redirect to Swagger.
+    app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
+}
+
+// Apply migrations, ensure roles and prepare the bootstrap admin (or demo data
+// when explicitly enabled) before accepting requests.
 await DbInitializer.InitializeAsync(app.Services);
 
 app.Run();

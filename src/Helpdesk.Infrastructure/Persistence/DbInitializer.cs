@@ -2,17 +2,18 @@ using Helpdesk.Domain.Constants;
 using Helpdesk.Domain.Entities;
 using Helpdesk.Domain.Enums;
 using Helpdesk.Infrastructure.Identity;
-using Helpdesk.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Helpdesk.Infrastructure.Persistence;
 
 /// <summary>
-/// Creates the schema (via migrations) and seeds demo data: the three roles,
-/// one user per role, some hardware assets and a few tickets.
+/// Applies migrations when enabled and prepares the minimum identity data.
+/// Demo users, assets and tickets are created only when <c>Database:SeedDemoData</c>
+/// is true; production uses an optional bootstrap admin instead.
 /// </summary>
 public static class DbInitializer
 {
@@ -25,9 +26,17 @@ public static class DbInitializer
         var db = provider.GetRequiredService<AppDbContext>();
         var roleManager = provider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
         var userManager = provider.GetRequiredService<UserManager<ApplicationUser>>();
+        var options = provider.GetRequiredService<IOptions<DatabaseOptions>>().Value;
 
-        logger.LogInformation("Applicazione delle migrazioni del database...");
-        await db.Database.MigrateAsync(cancellationToken);
+        if (options.ApplyMigrationsOnStartup)
+        {
+            logger.LogInformation("Applicazione delle migrazioni del database...");
+            await db.Database.MigrateAsync(cancellationToken);
+        }
+        else
+        {
+            logger.LogInformation("Migrazioni automatiche disabilitate; lo schema deve essere già aggiornato.");
+        }
 
         foreach (var roleName in Roles.All)
         {
@@ -38,38 +47,71 @@ public static class DbInitializer
             }
         }
 
-        var admin = await EnsureUserAsync(
+        if (options.SeedDemoData)
+        {
+            await EnsureUserAsync(
+                userManager,
+                "admin@helpdesk.local",
+                "Admin123!",
+                "Anna",
+                "Amministratore",
+                "IT",
+                Roles.Admin);
+
+            var technician = await EnsureUserAsync(
+                userManager,
+                "tecnico@helpdesk.local",
+                "Tecnico123!",
+                "Marco",
+                "Tecnico",
+                "IT Support",
+                Roles.Technician);
+
+            var endUser = await EnsureUserAsync(
+                userManager,
+                "utente@helpdesk.local",
+                "Utente123!",
+                "Luca",
+                "Utente",
+                "Marketing",
+                Roles.EndUser);
+
+            await SeedAssetsAsync(db, endUser, cancellationToken);
+            await SeedTicketsAsync(db, technician, endUser, cancellationToken);
+
+            logger.LogInformation(
+                "Seed demo completato. Utenti demo: admin@helpdesk.local / tecnico@helpdesk.local / utente@helpdesk.local");
+            return;
+        }
+
+        await EnsureBootstrapAdminAsync(userManager, options.BootstrapAdmin, logger);
+    }
+
+    private static async Task EnsureBootstrapAdminAsync(
+        UserManager<ApplicationUser> userManager,
+        BootstrapAdminOptions? bootstrapAdmin,
+        ILogger logger)
+    {
+        if (bootstrapAdmin is null
+            || string.IsNullOrWhiteSpace(bootstrapAdmin.Email)
+            || string.IsNullOrWhiteSpace(bootstrapAdmin.Password))
+        {
+            logger.LogWarning(
+                "Seed demo disabilitato e Database:BootstrapAdmin non configurato. " +
+                "Nessun utente Admin è stato creato.");
+            return;
+        }
+
+        await EnsureUserAsync(
             userManager,
-            "admin@helpdesk.local",
-            "Admin123!",
-            "Anna",
-            "Amministratore",
-            "IT",
+            bootstrapAdmin.Email,
+            bootstrapAdmin.Password,
+            bootstrapAdmin.FirstName,
+            bootstrapAdmin.LastName,
+            bootstrapAdmin.Department,
             Roles.Admin);
 
-        var technician = await EnsureUserAsync(
-            userManager,
-            "tecnico@helpdesk.local",
-            "Tecnico123!",
-            "Marco",
-            "Tecnico",
-            "IT Support",
-            Roles.Technician);
-
-        var endUser = await EnsureUserAsync(
-            userManager,
-            "utente@helpdesk.local",
-            "Utente123!",
-            "Luca",
-            "Utente",
-            "Marketing",
-            Roles.EndUser);
-
-        await SeedAssetsAsync(db, endUser, cancellationToken);
-        await SeedTicketsAsync(db, technician, endUser, cancellationToken);
-
-        logger.LogInformation(
-            "Seed completato. Utenti demo: admin@helpdesk.local / tecnico@helpdesk.local / utente@helpdesk.local");
+        logger.LogInformation("Admin bootstrap verificato: {Email}", bootstrapAdmin.Email);
     }
 
     private static async Task<ApplicationUser> EnsureUserAsync(

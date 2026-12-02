@@ -4,6 +4,12 @@ public sealed class WorkerOptions
 {
     public const string SectionName = "Worker";
 
+    /// <summary>
+    /// Enables the in-process maintenance loop when the Worker is hosted by the API
+    /// (for example on a single free Render Web Service).
+    /// </summary>
+    public bool Enabled { get; set; }
+
     /// <summary>Ticket untouched for this many days are closed automatically.</summary>
     public int InactiveTicketDays { get; set; } = 30;
 

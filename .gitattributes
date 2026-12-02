@@ -6,6 +6,9 @@
 *.sh   text eol=lf
 *.sql  text eol=lf
 *.http text eol=lf
+Dockerfile text eol=lf
+.dockerignore text eol=lf
+render.yaml text eol=lf
 
 # File binari (nessuna conversione)
 *.png  binary
