@@ -656,7 +656,7 @@ dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
 La build deve restare a **0 errori e 0 warning**. La verifica finale del 3 dicembre 2026
-ha prodotto **61 test unitari + 38 test di integrazione** verdi, format pulito, smoke test
+ha prodotto **61 test unitari + 41 test di integrazione** verdi, format pulito, smoke test
 API locale con **22 controlli superati**, Worker `--run-once` e frontend verificati su
 login, ticket, asset, dashboard e audit.
 
@@ -703,7 +703,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **61 test unitari + 38 test di integrazione**, tutti verdi.
+Stato attuale: **61 test unitari + 41 test di integrazione**, tutti verdi.
 
 ---
 

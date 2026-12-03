@@ -619,8 +619,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   rifiuta nomi che non contengono `integration` o che puntano a `helpdesk`.
 - All'avvio la fixture ricrea lo schema `public`, applica le migrazioni e carica il seed demo.
 - I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
-  token, visibilità ticket/asset per ruolo, flusso ticket, upload/elenco/download degli
-  allegati, audit trail (eventi, filtri, paginazione, autorizzazioni, assenza di segreti),
+  token, visibilità ticket/asset per ruolo, elenco utenti e filtro `role` per Admin/Tecnico,
+  flusso ticket, upload/elenco/download degli allegati, audit trail (eventi, filtri,
+  paginazione, autorizzazioni, assenza di segreti),
   CORS (origine frontend ammessa e origine sconosciuta non ammessa), autorizzazione per
   ruolo e principali errori HTTP. I test email sono unitari: la suite di integrazione usa
   il provider Console e non invia email reali.
@@ -630,7 +631,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **61 test unitari + 38 test di integrazione**, tutti verdi.
+- Stato attuale: **61 test unitari + 41 test di integrazione**, tutti verdi.
   Verifica finale del 3 dicembre 2026: restore, build Release 0 errori/0 warning, entrambe
   le suite, `dotnet format` pulito, smoke test API locale con 22 controlli, Worker
   `--run-once` e frontend verificati.

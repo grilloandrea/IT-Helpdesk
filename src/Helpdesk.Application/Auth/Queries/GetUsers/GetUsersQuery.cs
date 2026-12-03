@@ -25,14 +25,15 @@ public sealed class GetUsersQueryHandler(
 
         var users = await identityService.GetUsersAsync(cancellationToken);
 
-        if (!string.IsNullOrWhiteSpace(request.Role))
-        {
-            users = users.Where(u => u.Roles.Contains(request.Role)).ToList();
-        }
-        else if (!isAdmin)
+        if (!isAdmin)
         {
             // A technician only needs the list of technicians (for assignment).
             users = users.Where(u => u.Roles.Contains(Roles.Technician)).ToList();
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Role))
+        {
+            users = users.Where(u => u.Roles.Contains(request.Role)).ToList();
         }
 
         return users
