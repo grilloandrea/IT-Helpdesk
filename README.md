@@ -94,6 +94,16 @@ IT-Helpdesk/
 - (Opzionale) Visual Studio 2022 / VS Code
 - Nessun Docker richiesto
 
+### Clona e ripristina
+
+Tutti i comandi della guida si eseguono dalla root del repository:
+
+```powershell
+git clone https://github.com/grilloandrea/IT-Helpdesk.git
+cd IT-Helpdesk
+dotnet restore ITHelpdesk.sln
+```
+
 ---
 
 ## Configurazione database
@@ -636,6 +646,19 @@ invia email reali; la CI usa il provider `Console` di default.
 ---
 
 ## Test
+
+### Build e verifica
+
+```powershell
+dotnet build ITHelpdesk.sln -c Release
+dotnet test ITHelpdesk.sln -c Release
+dotnet format ITHelpdesk.sln --verify-no-changes
+```
+
+La build deve restare a **0 errori e 0 warning**. La verifica finale del 3 dicembre 2026
+ha prodotto **61 test unitari + 38 test di integrazione** verdi, format pulito, smoke test
+API locale con **22 controlli superati**, Worker `--run-once` e frontend verificati su
+login, ticket, asset, dashboard e audit.
 
 ### Test unitari
 

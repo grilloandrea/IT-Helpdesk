@@ -9,8 +9,9 @@ locale. Il Dockerfile viene costruito da Render sui suoi server.
 > effimero e il Worker gira solo mentre il Web Service è sveglio.
 >
 > **Stato:** attivo su <https://it-helpdesk-portfolio-2026.onrender.com>. Smoke test
-> live del 2 dicembre 2026: 22 controlli superati. Il ciclo Worker va verificato nei log
-> Render (`Worker avviato`, riepilogo Console).
+> live del 2 dicembre 2026: 22 controlli superati. Il 3 dicembre 2026 la suite è stata
+> rieseguita in locale (22/22) insieme a Worker `--run-once` e frontend; il ciclo Worker
+> live va confermato nei log Render (`Worker avviato`, riepilogo Console).
 
 ## Architettura
 

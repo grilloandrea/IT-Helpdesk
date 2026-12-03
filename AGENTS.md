@@ -221,6 +221,7 @@ src/
 │   ├── Persistence/Migrations/          # generate, non modificare a mano
 │   ├── Persistence/DbInitializer.cs     # migrate + ruoli + bootstrap admin/seed opzionale
 │   ├── Persistence/DatabaseOptions.cs   # migrazioni, seed demo e admin bootstrap
+│   ├── Persistence/AppDbContextFactory.cs # contesto design-time per dotnet ef
 │   ├── Persistence/Configurations/RefreshTokenConfiguration.cs
 │   ├── Identity/ApplicationUser.cs
 │   ├── Email/                           # EmailOptions, SmtpEmailService, selezione provider
@@ -254,6 +255,8 @@ src/
 Dockerfile                               # build Render: API + Worker in-process + Blazor statico
 render.yaml                              # blueprint Render Free
 deploy/                                  # runbook Render/Neon e smoke test PowerShell
+docs/                                    # screenshot Swagger e frontend usate dal README
+.github/workflows/ci.yml                 # restore, build Release e test unitari
 .github/workflows/worker-heartbeat.yml   # risveglio giornaliero del Worker su Render free
 
 tests/Helpdesk.UnitTests/
@@ -628,6 +631,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
 - Stato attuale: **61 test unitari + 38 test di integrazione**, tutti verdi.
+  Verifica finale del 3 dicembre 2026: restore, build Release 0 errori/0 warning, entrambe
+  le suite, `dotnet format` pulito, smoke test API locale con 22 controlli, Worker
+  `--run-once` e frontend verificati.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
   frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
   inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
@@ -801,7 +807,12 @@ Limiti da non nascondere:
 - Neon Free: 1 GB, 100 CU-ore/mese, 5 GB egress, scale-to-zero.
 - Lo smoke test è in `deploy/smoke-test.ps1`; il 2 dicembre 2026 ha superato 22 controlli
   live su health, login, refresh, ticket, autorizzazioni per ruolo, dashboard, audit e logout.
-  Il ciclo Worker è verificabile nei log Render (`Worker avviato`, riepilogo Console).
+  Il 3 dicembre 2026 la stessa suite è stata rieseguita in locale contro il seed demo
+  (22/22), insieme al Worker `--run-once` e al frontend (login, ticket, asset, dashboard,
+  audit). Swagger UI e screenshot sono stati verificati e rigenerati sullo stato attuale.
+- Il ciclo Worker live va confermato nei log Render (`Worker avviato`, riepilogo Console):
+  la verifica finale non ha accesso al pannello o alle API Render. L'heartbeat GitHub
+  Actions risveglia il servizio e avvia il Worker in-process.
 - Non inserire segreti in `render.yaml`, README, workflow o commit.
 
 ---

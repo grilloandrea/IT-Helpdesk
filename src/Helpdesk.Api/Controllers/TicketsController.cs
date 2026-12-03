@@ -88,7 +88,7 @@ public sealed class TicketsController(IMediator mediator) : ControllerBase
     [RequestSizeLimit(TicketAttachment.MaxFileSizeBytes + 1024 * 1024)]
     public async Task<IActionResult> UploadAttachment(
         Guid id,
-        [FromForm] IFormFile? file,
+        IFormFile? file,
         CancellationToken cancellationToken)
     {
         await using var content = file?.OpenReadStream() ?? Stream.Null;
