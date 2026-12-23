@@ -56,7 +56,8 @@ IT-Helpdesk/
 │   ├── Helpdesk.Web/              # Blazor WebAssembly: ticket, asset, dashboard e audit
 │   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
 ├── tests/
-│   ├── Helpdesk.UnitTests/         # xUnit: dominio e validatori
+│   ├── Helpdesk.UnitTests/         # xUnit: dominio, validatori, handler, Worker
+│   ├── Helpdesk.WebTests/          # xUnit + bUnit: componenti Blazor e sessione
 │   └── Helpdesk.IntegrationTests/  # xUnit + PostgreSQL: API end-to-end
 ├── ITHelpdesk.sln
 └── README.md
@@ -78,7 +79,7 @@ IT-Helpdesk/
 | Frontend | Blazor WebAssembly .NET 10 | Incluso nell'SDK, senza librerie UI a pagamento |
 | Email | MailKit (SMTP) + provider Console | Open source; Console è il default per sviluppo e test |
 | Documentazione API | Swashbuckle / Swagger UI | Open source |
-| Test | xUnit + Moq | Open source |
+| Test | xUnit + Moq + bUnit | Open source |
 | IDE | Visual Studio 2022 Community | Gratuito per uso individuale |
 
 > **Perché PostgreSQL e non SQLite/SQL Server Express?**
@@ -275,7 +276,12 @@ Domain, Application o Infrastructure.
 - login con credenziali demo e recupero del profilo corrente da `/api/auth/me`;
 - logout con revoca del refresh token corrente;
 - refresh token ruotato a ogni rinnovo: quando l'API risponde `401`, il client prova un
-  solo refresh, salva la nuova coppia e ripete la richiesta;
+  solo refresh, salva la nuova coppia e ripete la richiesta; richieste `401` concorrenti
+  condividono un solo refresh. Se il refresh viene rifiutato la sessione viene cancellata e
+  si torna al login; se fallisce per un errore di rete la sessione resta e la pagina mostra
+  un errore con possibilità di riprovare, senza lasciare schermate vuote;
+- `returnUrl` del login accetta solo percorsi locali: URL esterni, protocol-relative (`//`)
+  e backslash vengono ignorati e si torna a `/account`;
 - sessione scaduta con redirect a `/login?expired=true`;
 - menu e route protette per Admin, Tecnico e UtenteBase.
 
@@ -679,25 +685,29 @@ dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
 La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
-prodotto **188 test unitari + 113 test di integrazione** verdi, format pulito, smoke test
-API locale con **22 controlli superati**, Worker `--run-once` e frontend verificati su
-login, ticket, asset, dashboard e audit, più smoke test manuale del ticket chiuso in sola
-lettura (API `400` per proprietario, Tecnico e Admin, dettaglio frontend senza form di
-commento o allegato) e dei flussi ticket/asset da browser con Tecnico e Admin sul nuovo
-elenco assegnatari asset. Lo smoke test dei flussi modificati asset, dashboard e audit ha
-superato **47 controlli**: normalizzazione campi opzionali, duplicati tag/seriale,
-`PurchaseDate` futura, filtri/ricerca, assegnazione e transizioni, no-op senza audit,
-ruoli e `inactiveDays` dashboard, filtri combinati audit, pagina estrema senza overflow e
-assenza di testo libero nei metadati. La copertura dei confini Worker verifica auto-close,
-cutoff, esclusione `Closed`, note automatiche preservate, audit di sistema, invio
-giornaliero, encoding HTML, retry su errore SMTP e comportamento di `--run-once`.
+prodotto **188 test unitari + 105 test frontend bUnit + 113 test di integrazione** verdi,
+format pulito, smoke test API locale con **22 controlli superati**, Worker `--run-once` e
+frontend verificati su login, ticket, asset, dashboard e audit, più smoke test manuale del
+ticket chiuso in sola lettura (API `400` per proprietario, Tecnico e Admin, dettaglio
+frontend senza form di commento o allegato) e dei flussi ticket/asset da browser con
+Tecnico e Admin sul nuovo elenco assegnatari asset. Lo smoke test dei flussi modificati
+asset, dashboard e audit ha superato **47 controlli**: normalizzazione campi opzionali,
+duplicati tag/seriale, `PurchaseDate` futura, filtri/ricerca, assegnazione e transizioni,
+no-op senza audit, ruoli e `inactiveDays` dashboard, filtri combinati audit, pagina estrema
+senza overflow e assenza di testo libero nei metadati. La copertura dei confini Worker
+verifica auto-close, cutoff, esclusione `Closed`, note automatiche preservate, audit di
+sistema, invio giornaliero, encoding HTML, retry su errore SMTP e comportamento di
+`--run-once`. Lo smoke browser manuale di questo step ha verificato redirect al login con
+`returnUrl`, login Admin, elenco ticket, dashboard, audit, inventario asset, profilo e
+logout.
 
 La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono in
 [`docs/user-flow-verification.md`](docs/user-flow-verification.md): baseline con 61 test
 unitari + 41 di integrazione, aggiornata con la correzione dei commenti sui ticket chiusi
 (B-01), l'elenco dedicato degli assegnatari asset (B-02), i nuovi test sui confini di
-autenticazione, ticket e allegati, la copertura completa di asset, dashboard e audit e i
-confini del Worker. La matrice registra anche i bug e i gap di copertura ancora aperti.
+autenticazione, ticket e allegati, la copertura completa di asset, dashboard e audit, i
+confini del Worker e la copertura frontend con bUnit. La matrice registra anche i bug e i
+gap ancora aperti.
 
 ### Test unitari
 
@@ -717,10 +727,28 @@ e `IEmailService` fake: auto-close abilitato/disabilitato, cutoff esatto e oltre
 preservazione delle note esistenti, invio prima/dopo `SummaryHourUtc`, una volta al giorno
 per processo, giorno successivo, errore SMTP con retry, encoding HTML, log senza segreti e
 `--run-once`. Nessun test apre connessioni SMTP o usa file system reale.
-Il progetto Web viene compilato dalla soluzione e dalla CI; in questo step non ha una
-suite automatizzata, ma è coperto dallo smoke test manuale di autenticazione, area ticket,
-inventario asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
-riservate ad Admin e Tecnico.
+
+### Test frontend (bUnit)
+
+Il progetto `tests/Helpdesk.WebTests` è incluso in `ITHelpdesk.sln` e usa xUnit + bUnit con
+`FakeHttpMessageHandler`, JSInterop fake e autenticazione di test; non richiede browser,
+rete o database. Copre:
+
+- login, `returnUrl` locali e valori esterni/protocol-relative/backslash, logout, profilo,
+  menu per ruolo e accesso negato alle route;
+- `TokenStore` e `TokenRefresher` con `sessionStorage` assente/corrotto/bloccato, access
+  token scaduto, refresh riuscito/rifiutato, errore di rete durante il refresh, richieste
+  `401` concorrenti con un solo refresh, un solo retry e assenza di token nei messaggi di
+  errore;
+- creazione ticket/asset con errori per campo e doppio submit, filtri e reset, risposte
+  fuori ordine, stati loading/empty/error, pulsanti nascosti per ruolo, ticket `Closed` e
+  asset `Retired` di sola lettura, note di risoluzione e form di assegnazione;
+- `HelpdeskApiClient` e `AuthService` con risposte `ProblemDetails`, query string e
+  rotazione della sessione.
+
+I test frontend usano i servizi reali con dipendenze fake e non duplicano le regole di
+dominio nel client. Il progetto Web viene compilato ed eseguito dalla soluzione e dalla CI;
+resta manuale lo smoke browser dei flussi principali.
 
 ### Test di integrazione
 
@@ -748,7 +776,8 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **188 test unitari + 113 test di integrazione**, tutti verdi.
+Stato attuale: **188 test unitari + 105 test frontend bUnit + 113 test di integrazione**,
+tutti verdi.
 
 ---
 

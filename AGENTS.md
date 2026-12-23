@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -37,7 +37,7 @@ di business nei controller, niente dipendenze a pagamento.
 | Sicurezza | ASP.NET Core Identity + JWT HS256 |
 | Email | MailKit 4.* + provider Console predefinito |
 | Documentazione | Swashbuckle 7.* / Swagger UI |
-| Test | xUnit 2.9.3 + Moq 4.* |
+| Test | xUnit 2.9.3 + Moq 4.* + bUnit 2.15.2 |
 | CI | GitHub Actions, `ubuntu-latest`, .NET 10 |
 
 Vincoli:
@@ -175,6 +175,7 @@ Helpdesk.Api             → Application + Infrastructure (+ Worker hosted in pr
 Helpdesk.Worker          → Application + Infrastructure (composition root)
 Helpdesk.Web             → solo HTTP verso l'API; nessun riferimento a Domain/Application/Infrastructure
 Helpdesk.UnitTests       → Domain + Application + Infrastructure + Worker (test del runner)
+Helpdesk.WebTests        → Web (test componenti bUnit e servizi con dipendenze fake)
 Helpdesk.IntegrationTests → Api (+ Application e Domain per i DTO usati nei test)
 ```
 
@@ -264,6 +265,13 @@ tests/Helpdesk.UnitTests/
 ├── Application/                         # validatori, handler con storage fake e audit
 ├── Infrastructure/                      # composizione email/SMTP e validazione JWT
 └── Worker/                              # MaintenanceRunner con IEmailService fake
+
+tests/Helpdesk.WebTests/
+├── Infrastructure/                      # fake HttpMessageHandler, JSInterop, dati e contesto bUnit
+├── Services/                            # TokenStore, TokenRefresher, HelpdeskApiClient, AuthService
+├── Layout/                              # NavMenu, LoginDisplay
+├── Pages/                               # Login, Account, Ticket*, Asset*, Dashboard, Audit
+└── Routing/                             # App, route protette e accesso negato
 
 tests/Helpdesk.IntegrationTests/
 ├── Infrastructure/                      # factory, reset DB, helper HTTP
@@ -553,7 +561,13 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   `AssetStatusBadge`, `StatCard`, `InlineAlert`, `FieldErrors`. Il download degli allegati
   usa `wwwroot/js/download.js` e `DotNetStreamReference`.
 - `TokenRefresher` serializza i refresh, salva la nuova coppia ruotata e cancella la
-  sessione se il refresh token è scaduto o rifiutato.
+  sessione se il refresh token è scaduto o rifiutato. Le richieste `401` concorrenti
+  condividono un solo refresh; se il refresh fallisce per un errore di rete la sessione
+  resta e `HelpdeskApiClient` propaga un errore transitorio che le pagine mostrano con
+  retry, senza lasciare schermate vuote. Dopo un retry ancora `401` la sessione viene
+  invalidata.
+- `Login` accetta come `returnUrl` solo percorsi locali: URL esterni, protocol-relative
+  (`//`), backslash e caratteri di controllo vengono ignorati e si torna a `/account`.
 - `TokenAuthenticationStateProvider` costruisce l'identità per la UI; non è una fonte di
   autorizzazione. `[Authorize]`, `AuthorizeView` e i menu per ruolo sono solo esperienza
   utente: il server ricontrolla sempre ruoli e visibilità.
@@ -564,6 +578,8 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   scadenza con redirect a `/login?expired=true`.
 - CORS: la policy `Frontend` in `Program.cs` usa `Cors:AllowedOrigins`; default
   `http://localhost:5254`. Swagger e client non browser non richiedono CORS.
+- I form di creazione ticket e asset impediscono il doppio submit mentre la richiesta è
+  in corso; i controlli client restano di presentazione e il server rivalida tutto.
 - Convenzioni: componenti in `Pages/`, `Layout/`, `Shared/`; servizi auth e client API in
   `Services/`; contratti API e modelli di presentazione in `Models/`. Niente logica di
   dominio nel client.
@@ -672,6 +688,24 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui sempre l'intera suite unitaria: attualmente 188 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
+### Test frontend (bUnit)
+
+- Progetto `tests/Helpdesk.WebTests`, incluso in `ITHelpdesk.sln`, SDK
+  `Microsoft.NET.Sdk.Razor`, xUnit 2.9.3 + bUnit 2.15.2; niente Central Package Management.
+- Usa `FakeHttpMessageHandler`, un `IJSRuntime` fake per `sessionStorage` e download, e
+  l'autenticazione di test di bUnit (`AddAuthorization`) per i componenti; per i servizi
+  usa le classi reali con dipendenze fake, senza nuove interfacce.
+- Copre login, `returnUrl` locali e valori esterni/protocol-relative/backslash, logout,
+  profilo, menu per ruolo, accesso negato alle route; `sessionStorage`
+  assente/corrotto/bloccato, access token scaduto, refresh riuscito/rifiutato, errore di
+  rete durante il refresh, richieste `401` concorrenti, un solo retry e assenza di token
+  nei messaggi di errore; creazione ticket/asset con errori per campo e doppio submit,
+  filtri e reset, risposte fuori ordine, stati loading/empty/error, pulsanti nascosti per
+  ruolo, ticket `Closed` e asset `Retired`, note di risoluzione e form di assegnazione.
+- I test non duplicano le regole di dominio nel client e non richiedono browser, rete,
+  database o file system. Esegui `dotnet test ITHelpdesk.sln -c Release`: la suite
+  comprende **188 test unitari + 105 test frontend bUnit**.
+
 ### Test di integrazione
 
 - Progetto separato: `tests/Helpdesk.IntegrationTests`, volutamente fuori da `ITHelpdesk.sln`.
@@ -711,7 +745,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **188 test unitari + 113 test di integrazione**, tutti verdi.
+- Stato attuale: **188 test unitari + 105 test frontend bUnit + 113 test di integrazione**,
+  tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
   61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
   integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
@@ -720,13 +755,13 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   La matrice completa per ruolo, endpoint, route, casi limite e copertura è in
   `docs/user-flow-verification.md`.
 - Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
-  - il frontend non ha ancora test automatici né suite E2E;
   - mancano la pagina pubblica `/register` e una gestione utenti Admin dedicata senza
     token;
   - lo stato "una volta al giorno" del Worker è per processo: un restart può ripetere
     l'invio e la persistenza dello scheduler resta una scelta futura separata;
   - il ciclo del Worker live su Render non è confermato nei log perché non c'è accesso al
-    pannello o alle API Render.
+    pannello o alle API Render;
+  - non esiste ancora una suite E2E browser automatizzata: lo smoke browser resta manuale.
   Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
   in `Ticket.AddComment`; i commenti sui ticket chiusi sono rifiutati con `400 Bad Request`
   senza modificare timestamp, commenti o audit.
@@ -756,12 +791,25 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   l'errore SMTP viene ritentato al ciclo successivo; `--run-once` propaga l'errore. Lo
   stato una-volta-al-giorno resta in memoria e quindi per processo: un restart può
   ripetere l'invio, senza tabella di stato Worker in questo step.
-- La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
-  frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
-  inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
-  riservate ad Admin e Tecnico.
-- La CI esistente resta volutamente limitata ai test unitari. L'esecuzione automatica
-  dei test di integrazione richiede un servizio PostgreSQL e va trattata come job separato.
+  Nel commit `test(web): add component and session coverage` è stata aggiunta la suite
+  `Helpdesk.WebTests` con xUnit + bUnit, inclusa in `ITHelpdesk.sln`: copre login,
+  `returnUrl` sicuri, logout, profilo, menu per ruolo, route negate, `sessionStorage`
+  assente/corrotto/bloccato, scadenza e refresh, richieste `401` concorrenti, un solo retry,
+  errori senza token, creazione ticket/asset con errori per campo e doppio submit, filtri,
+  reset, risposte fuori ordine, stati loading/empty/error, ticket `Closed`, asset `Retired`,
+  note di risoluzione e form di assegnazione. I fix separati sono
+  `fix(web): sanitize login return url`, `fix(web): handle transient refresh failures and
+  coalesce refresh` e `fix(web): prevent duplicate create submissions`. Un `401` temporaneo
+  durante il refresh ora mostra un errore con retry invece di lasciare una pagina vuota;
+  le richieste `401` concorrenti condividono un solo refresh e dopo un retry ancora `401`
+  la sessione viene invalidata.
+- La CI compila ed esegue anche `Helpdesk.WebTests` tramite `ITHelpdesk.sln`; lo smoke
+  browser manuale verifica i flussi principali di autenticazione, area Ticket, inventario
+  Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni riservate
+  ad Admin e Tecnico. Non esiste ancora una suite E2E browser automatizzata.
+- La CI esistente resta volutamente limitata ai test unitari e frontend. L'esecuzione
+  automatica dei test di integrazione richiede un servizio PostgreSQL e va trattata come
+  job separato.
 
 ---
 
