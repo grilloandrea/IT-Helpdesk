@@ -505,10 +505,23 @@ public sealed class E2EEnvironmentFixture : IAsyncLifetime
         try
         {
             await context.Tracing.StopAsync(new TracingStopOptions { Path = tracePath });
+            E2EArtifactSanitizer.SanitizeTrace(tracePath);
         }
-        catch (PlaywrightException)
+        catch (Exception)
         {
-            // Trace capture is best effort.
+            // Trace capture and sanitization are best effort; never keep an unsanitized trace.
+            try
+            {
+                File.Delete(tracePath);
+            }
+            catch (IOException)
+            {
+                // Artifact cleanup is best effort.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Artifact cleanup is best effort.
+            }
         }
     }
 
