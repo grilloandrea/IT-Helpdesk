@@ -13,7 +13,10 @@ public sealed class LoginCommandValidator : AbstractValidator<LoginCommand>
 {
     public LoginCommandValidator()
     {
-        RuleFor(x => x.Email).NotEmpty().EmailAddress().WithMessage("Inserisci un'email valida.");
+        RuleFor(x => x.Email)
+            .NotEmpty().WithMessage("Inserisci un'email valida.")
+            .MaximumLength(256).WithMessage("L'email non può superare 256 caratteri.")
+            .EmailAddress().WithMessage("Inserisci un'email valida.");
         RuleFor(x => x.Password).NotEmpty().WithMessage("Inserisci la password.");
     }
 }

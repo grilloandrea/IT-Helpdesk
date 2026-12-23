@@ -23,6 +23,7 @@ public sealed class RegisterUserCommandValidator : AbstractValidator<RegisterUse
     {
         RuleFor(x => x.Email)
             .NotEmpty().WithMessage("L'email è obbligatoria.")
+            .MaximumLength(256).WithMessage("L'email non può superare 256 caratteri.")
             .EmailAddress().WithMessage("L'email non è valida.");
 
         RuleFor(x => x.Password)
