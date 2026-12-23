@@ -356,30 +356,56 @@ public sealed class HelpdeskApiClient(
         Func<HttpRequestMessage> requestFactory,
         CancellationToken cancellationToken)
     {
-        var response = await SendOnceAsync(requestFactory(), cancellationToken);
+        var accessToken = await tokenStore.GetAccessTokenAsync();
+        var response = await SendOnceAsync(requestFactory(), accessToken, cancellationToken);
 
         if (response.StatusCode != HttpStatusCode.Unauthorized)
         {
             return response;
         }
 
-        if (!await tokenRefresher.TryRefreshAsync(cancellationToken))
+        if (!await tokenRefresher.TryRefreshAsync(cancellationToken, accessToken))
         {
+            if (await tokenStore.GetSessionAsync() is not null)
+            {
+                response.Dispose();
+                throw new ApiException(
+                    HttpStatusCode.ServiceUnavailable,
+                    new ApiProblem(
+                        "Sessione non rinnovata",
+                        "Impossibile rinnovare la sessione. Verifica la connessione e riprova.",
+                        (int)HttpStatusCode.ServiceUnavailable,
+                        null));
+            }
+
             return response;
         }
 
         response.Dispose();
-        return await SendOnceAsync(requestFactory(), cancellationToken);
+        var retryResponse = await SendOnceAsync(requestFactory, cancellationToken);
+        if (retryResponse.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            await tokenRefresher.InvalidateSessionAsync();
+        }
+
+        return retryResponse;
+    }
+
+    private async Task<HttpResponseMessage> SendOnceAsync(
+        Func<HttpRequestMessage> requestFactory,
+        CancellationToken cancellationToken)
+    {
+        var accessToken = await tokenStore.GetAccessTokenAsync();
+        return await SendOnceAsync(requestFactory(), accessToken, cancellationToken);
     }
 
     private async Task<HttpResponseMessage> SendOnceAsync(
         HttpRequestMessage request,
+        string? accessToken,
         CancellationToken cancellationToken)
     {
         using (request)
         {
-            var accessToken = await tokenStore.GetAccessTokenAsync();
-
             if (!string.IsNullOrWhiteSpace(accessToken))
             {
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);

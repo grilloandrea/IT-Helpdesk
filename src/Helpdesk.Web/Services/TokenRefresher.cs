@@ -14,7 +14,9 @@ public sealed class TokenRefresher(
 {
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
 
-    public async Task<bool> TryRefreshAsync(CancellationToken cancellationToken = default)
+    public async Task<bool> TryRefreshAsync(
+        CancellationToken cancellationToken = default,
+        string? failedAccessToken = null)
     {
         await _refreshGate.WaitAsync(cancellationToken);
 
@@ -24,6 +26,13 @@ public sealed class TokenRefresher(
             if (session is null)
             {
                 return false;
+            }
+
+            if (!string.IsNullOrEmpty(failedAccessToken)
+                && !string.Equals(session.AccessToken, failedAccessToken, StringComparison.Ordinal))
+            {
+                // Another request already refreshed the session while this one waited.
+                return true;
             }
 
             if (session.RefreshTokenExpiresAtUtc <= DateTimeOffset.UtcNow)
@@ -64,6 +73,11 @@ public sealed class TokenRefresher(
         {
             _refreshGate.Release();
         }
+    }
+
+    public async Task InvalidateSessionAsync()
+    {
+        await ClearAndNotifyAsync();
     }
 
     private async Task ClearAndNotifyAsync()
