@@ -179,6 +179,27 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
     }
 
     [Fact]
+    public async Task AuditEvents_PageBeyondLastAndExtremePage_ReturnEmptyPage()
+    {
+        using var client = host.Factory.CreateClient();
+        var admin = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
+        var endUser = await client.RegisterAsync(NewEmail(), NewUserPassword);
+        await CreateTicketAsync(client, endUser.Token, "Ticket per paginazione audit");
+
+        var pastEnd = await GetAuditAsync(client, admin.Token, "page=9999&pageSize=10");
+        Assert.Empty(pastEnd.Items);
+        Assert.Equal(9999, pastEnd.Page);
+        Assert.Equal(10, pastEnd.PageSize);
+        Assert.True(pastEnd.TotalCount >= 1);
+
+        var extreme = await GetAuditAsync(client, admin.Token, $"page={int.MaxValue}&pageSize=100");
+        Assert.Empty(extreme.Items);
+        Assert.Equal(int.MaxValue, extreme.Page);
+        Assert.Equal(100, extreme.PageSize);
+        Assert.True(extreme.TotalCount >= 1);
+    }
+
+    [Fact]
     public async Task AuditEvents_NonAdmin_ReturnsForbidden()
     {
         using var client = host.Factory.CreateClient();

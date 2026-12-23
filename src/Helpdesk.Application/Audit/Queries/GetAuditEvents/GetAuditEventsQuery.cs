@@ -92,16 +92,26 @@ public sealed class GetAuditEventsQueryHandler(
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
+        var skip = ((long)page - 1) * pageSize;
 
-        var events = await query
-            .OrderByDescending(auditEvent => auditEvent.OccurredAtUtc)
-            .ThenByDescending(auditEvent => auditEvent.Id)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync(cancellationToken);
+        IReadOnlyList<AuditEventDto> items;
+        if (skip >= totalCount)
+        {
+            items = [];
+        }
+        else
+        {
+            var events = await query
+                .OrderByDescending(auditEvent => auditEvent.OccurredAtUtc)
+                .ThenByDescending(auditEvent => auditEvent.Id)
+                .Skip((int)skip)
+                .Take(pageSize)
+                .ToListAsync(cancellationToken);
+            items = events.Select(AuditEventMapping.ToDto).ToList();
+        }
 
         return new AuditEventPageDto(
-            events.Select(AuditEventMapping.ToDto).ToList(),
+            items,
             page,
             pageSize,
             totalCount);
