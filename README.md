@@ -453,7 +453,8 @@ Login e registrazione restituiscono:
 Il refresh token è monouso: ogni chiamata a `/api/auth/refresh` revoca il token usato e
 restituisce una nuova coppia. Il logout revoca soltanto il token inviato, quindi gli altri
 dispositivi restano autenticati. La durata si configura con `Jwt:RefreshTokenExpiryDays`
-(default 14 giorni).
+(default 14 giorni). Email di registrazione e login sono validate e limitate a 256
+caratteri; i campi anagrafici accettano al massimo 100 caratteri.
 
 ### Allegati ai ticket
 
@@ -664,7 +665,7 @@ dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
 La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
-prodotto **67 test unitari + 55 test di integrazione** verdi, format pulito, smoke test
+prodotto **116 test unitari + 100 test di integrazione** verdi, format pulito, smoke test
 API locale con **22 controlli superati**, Worker `--run-once` e frontend verificati su
 login, ticket, asset, dashboard e audit, più smoke test manuale del ticket chiuso in sola
 lettura (API `400` per proprietario, Tecnico e Admin, dettaglio frontend senza form di
@@ -674,8 +675,9 @@ elenco assegnatari asset.
 La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono in
 [`docs/user-flow-verification.md`](docs/user-flow-verification.md): baseline con 61 test
 unitari + 41 di integrazione, aggiornata con la correzione dei commenti sui ticket chiusi
-(B-01), l'elenco dedicato degli assegnatari asset (B-02) e i nuovi test. La matrice
-registra anche i bug e i gap di copertura ancora aperti.
+(B-01), l'elenco dedicato degli assegnatari asset (B-02) e i nuovi test sui confini di
+autenticazione, ticket e allegati. La matrice registra anche i bug e i gap di copertura
+ancora aperti.
 
 ### Test unitari
 
@@ -686,9 +688,10 @@ dotnet test ITHelpdesk.sln -c Release
 ```
 
 Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`,
-`AuditEvent`), validatori FluentValidation, handler con storage fake, creazione degli
-eventi di audit, composizione del provider email e `MaintenanceRunner` con
-`IEmailService` fake. Nessun test apre connessioni SMTP o usa file system reale.
+`AuditEvent`), validatori FluentValidation (inclusi i confini di registrazione, login,
+ticket e allegati), handler con storage fake, creazione degli eventi di audit,
+composizione del provider email e `MaintenanceRunner` con `IEmailService` fake. Nessun
+test apre connessioni SMTP o usa file system reale.
 Il progetto Web viene compilato dalla soluzione e dalla CI; in questo step non ha una
 suite automatizzata, ma è coperto dallo smoke test manuale di autenticazione, area ticket,
 inventario asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
@@ -720,7 +723,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **67 test unitari + 55 test di integrazione**, tutti verdi.
+Stato attuale: **116 test unitari + 100 test di integrazione**, tutti verdi.
 
 ---
 
@@ -754,7 +757,8 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 - Un `UtenteBase` vede solo i propri ticket, i propri asset e i propri allegati; un Tecnico vede la coda; un Admin vede tutto.
 - Upload con allowlist di estensioni/content type, limite a 10 MB, nomi interni casuali e protezione da path traversal.
 - Audit trail append-only, scritto nella stessa unità di lavoro della modifica e consultabile solo dagli Admin.
-- L'audit non memorizza password, token, hash, contenuto dei file o testo libero degli utenti.
+- L'audit non memorizza password, token, hash, contenuto dei file, nome originale degli
+  allegati o testo libero degli utenti (descrizioni, commenti, note).
 - Credenziali SMTP fuori dal repository tramite user-secrets o variabili d'ambiente; host, porta, mittente e timeout sono configurabili.
 - Token del frontend in `sessionStorage`, mai nei log; il client non è mai l'autorità finale su ruoli e dati.
 - CORS limitato alle origini configurate in `Cors:AllowedOrigins`.

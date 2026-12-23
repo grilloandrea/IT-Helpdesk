@@ -133,4 +133,59 @@ public class TicketTests
             "storage-key.log",
             Now.AddHours(3)));
     }
+
+    [Fact]
+    public void ChangeStatus_ToClosedWithoutNotes_ShouldThrow()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+
+        Assert.Throws<DomainException>(() =>
+            ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(1)));
+    }
+
+    [Fact]
+    public void ChangeStatus_ToSameStatus_IsIdempotentAndKeepsNotesAndTimestamps()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        var updatedAt = ticket.UpdatedAtUtc;
+        var lastActivityAt = ticket.LastActivityAtUtc;
+
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(2), "Note diverse.");
+
+        Assert.Equal(TicketStatus.Resolved, ticket.Status);
+        Assert.Equal("Risolto.", ticket.ResolutionNotes);
+        Assert.Equal(updatedAt, ticket.UpdatedAtUtc);
+        Assert.Equal(lastActivityAt, ticket.LastActivityAtUtc);
+    }
+
+    [Fact]
+    public void ResolvedTicket_CanBeReopened()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+
+        ticket.ChangeStatus(TicketStatus.InProgress, Now.AddHours(2));
+
+        Assert.Equal(TicketStatus.InProgress, ticket.Status);
+        Assert.Equal(Now.AddHours(2), ticket.LastActivityAtUtc);
+        Assert.Equal("Risolto.", ticket.ResolutionNotes);
+    }
+
+    [Fact]
+    public void ClosedTicket_ChangeStatusToClosed_IsNoOp()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(2));
+        var updatedAt = ticket.UpdatedAtUtc;
+        var lastActivityAt = ticket.LastActivityAtUtc;
+
+        ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(3), "Nota ignorata.");
+
+        Assert.Equal(TicketStatus.Closed, ticket.Status);
+        Assert.Equal("Risolto.", ticket.ResolutionNotes);
+        Assert.Equal(updatedAt, ticket.UpdatedAtUtc);
+        Assert.Equal(lastActivityAt, ticket.LastActivityAtUtc);
+    }
 }

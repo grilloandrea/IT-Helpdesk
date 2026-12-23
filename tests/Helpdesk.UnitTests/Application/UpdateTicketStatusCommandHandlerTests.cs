@@ -2,6 +2,7 @@ using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Application.Tickets.Commands.UpdateTicketStatus;
 using Helpdesk.Domain.Entities;
 using Helpdesk.Domain.Enums;
+using Helpdesk.Domain.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 
@@ -45,17 +46,59 @@ public class UpdateTicketStatusCommandHandlerTests
         Assert.Null(captured);
     }
 
+    [Fact]
+    public async Task Handle_ClosedTicketChangeStatus_ThrowsWithoutAuditOrSaving()
+    {
+        var ticket = NewTicket();
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(2));
+        var captured = (AuditEvent?)null;
+        var dbContext = CreateDbContext(ticket, auditEvent => captured = auditEvent);
+        var handler = CreateHandler(dbContext);
+
+        await Assert.ThrowsAsync<DomainException>(() => handler.Handle(
+            new UpdateTicketStatusCommand(ticket.Id, TicketStatus.InProgress),
+            CancellationToken.None));
+
+        Assert.Null(captured);
+        Assert.Equal(TicketStatus.Closed, ticket.Status);
+        dbContext.Verify(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_SameStatus_LeavesNotesAndTimestampsUnchanged()
+    {
+        var ticket = NewTicket();
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        var updatedAt = ticket.UpdatedAtUtc;
+        var lastActivityAt = ticket.LastActivityAtUtc;
+        var captured = (AuditEvent?)null;
+        var dbContext = CreateDbContext(ticket, auditEvent => captured = auditEvent);
+        var handler = CreateHandler(dbContext, Now.AddHours(5));
+
+        await handler.Handle(
+            new UpdateTicketStatusCommand(ticket.Id, TicketStatus.Resolved, "Note diverse."),
+            CancellationToken.None);
+
+        Assert.Null(captured);
+        Assert.Equal("Risolto.", ticket.ResolutionNotes);
+        Assert.Equal(updatedAt, ticket.UpdatedAtUtc);
+        Assert.Equal(lastActivityAt, ticket.LastActivityAtUtc);
+    }
+
     private static Ticket NewTicket()
         => Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, Guid.NewGuid(), Now);
 
-    private static UpdateTicketStatusCommandHandler CreateHandler(Mock<IApplicationDbContext> dbContext)
+    private static UpdateTicketStatusCommandHandler CreateHandler(
+        Mock<IApplicationDbContext> dbContext,
+        DateTimeOffset? now = null)
     {
         var currentUser = new Mock<ICurrentUserService>();
         currentUser.SetupGet(user => user.UserId).Returns(Guid.NewGuid());
         currentUser.SetupGet(user => user.Email).Returns("tecnico@example.com");
 
         var clock = new Mock<IDateTimeProvider>();
-        clock.SetupGet(provider => provider.UtcNow).Returns(Now.AddHours(1));
+        clock.SetupGet(provider => provider.UtcNow).Returns(now ?? Now.AddHours(1));
 
         return new UpdateTicketStatusCommandHandler(dbContext.Object, currentUser.Object, clock.Object);
     }

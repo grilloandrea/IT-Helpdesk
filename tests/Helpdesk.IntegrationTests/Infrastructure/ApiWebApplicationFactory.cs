@@ -15,6 +15,8 @@ public sealed class ApiWebApplicationFactory : WebApplicationFactory<Program>
         Guid.NewGuid().ToString("N"));
     private readonly string? _previousAttachmentStoragePath;
 
+    public string AttachmentStoragePath => _attachmentStoragePath;
+
     public ApiWebApplicationFactory()
     {
         // AddInfrastructure reads this value while Program registers the services,

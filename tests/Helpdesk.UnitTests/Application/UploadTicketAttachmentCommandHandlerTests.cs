@@ -1,9 +1,11 @@
 using System.Text;
+using Helpdesk.Application.Common.Exceptions;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Application.Tickets.Commands.UploadTicketAttachment;
 using Helpdesk.Domain.Constants;
 using Helpdesk.Domain.Entities;
 using Helpdesk.Domain.Enums;
+using Helpdesk.Domain.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Moq;
 
@@ -61,6 +63,49 @@ public class UploadTicketAttachmentCommandHandlerTests
 
         Assert.True(storage.DeleteCalled);
         Assert.Equal(storage.SavedKey, storage.DeletedKey);
+    }
+
+    [Fact]
+    public async Task Handle_WhenTicketIsClosed_DeletesStoredFileWithoutPersistingOrAuditing()
+    {
+        var userId = Guid.NewGuid();
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, userId, Now);
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(2));
+        var dbContext = CreateDbContext(ticket);
+        var storage = new FakeAttachmentStorage();
+        var handler = CreateHandler(dbContext, storage, userId);
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("contenuto"));
+
+        await Assert.ThrowsAsync<DomainException>(() => handler.Handle(
+            new UploadTicketAttachmentCommand(ticket.Id, "nota.txt", "text/plain", content.Length, content),
+            CancellationToken.None));
+
+        Assert.True(storage.DeleteCalled);
+        Assert.Equal(storage.SavedKey, storage.DeletedKey);
+        dbContext.Verify(context => context.TicketAttachments.Add(It.IsAny<TicketAttachment>()), Times.Never);
+        dbContext.Verify(context => context.AuditEvents.Add(It.IsAny<AuditEvent>()), Times.Never);
+        dbContext.Verify(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_OtherEndUser_ThrowsForbiddenWithoutStoringFile()
+    {
+        var ownerId = Guid.NewGuid();
+        var otherUserId = Guid.NewGuid();
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, ownerId, Now);
+        var dbContext = CreateDbContext(ticket);
+        var storage = new FakeAttachmentStorage();
+        var handler = CreateHandler(dbContext, storage, otherUserId);
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("contenuto"));
+
+        await Assert.ThrowsAsync<ForbiddenAccessException>(() => handler.Handle(
+            new UploadTicketAttachmentCommand(ticket.Id, "nota.txt", "text/plain", content.Length, content),
+            CancellationToken.None));
+
+        Assert.False(storage.SaveCalled);
+        Assert.False(storage.DeleteCalled);
+        dbContext.Verify(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private static UploadTicketAttachmentCommandHandler CreateHandler(
@@ -126,10 +171,12 @@ public class UploadTicketAttachmentCommandHandlerTests
     {
         public string SavedKey { get; private set; } = string.Empty;
         public string? DeletedKey { get; private set; }
+        public bool SaveCalled { get; private set; }
         public bool DeleteCalled => DeletedKey is not null;
 
         public Task<string> SaveAsync(Stream content, string fileExtension, CancellationToken cancellationToken)
         {
+            SaveCalled = true;
             SavedKey = $"stored-{Guid.NewGuid():N}{fileExtension}";
             return Task.FromResult(SavedKey);
         }

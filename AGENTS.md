@@ -400,7 +400,9 @@ Priorità: `Low`, `Medium`, `High`, `Critical`.
   asset (creazione, assegnazione, rimozione assegnazione, cambio stato), login falliti e
   revoca esplicita del refresh token tramite logout. Per un'email non registrata il login
   fallito usa `ResourceType=Authentication` e `ResourceId=null`.
-- Non contiene password, token, hash, contenuto file, descrizioni, commenti o note.
+- Non contiene password, token, hash, contenuto file, descrizioni, commenti o note. Per
+  l'upload di un allegato i metadati includono `attachmentId`, `contentType` e
+  `sizeBytes`, non il nome file originale fornito dall'utente.
 - Gli eventi sono append-only: non esistono endpoint di modifica/cancellazione e
   `AppDbContext.SaveChangesAsync` rifiuta gli stati `Modified`/`Deleted`.
 - `AuditTrail.Record(...)` aggiunge l'evento al DbContext; il chiamante deve salvare
@@ -465,8 +467,11 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   eccezioni nei controller.
 - Swagger è attivo solo in Development; lo schema Bearer permette il pulsante "Authorize".
 - Login e registrazione restituiscono access token, refresh token e relative scadenze.
+  L'email è limitata a 256 caratteri e i campi anagrafici a 100; gli errori di validazione
+  sono `400 Bad Request` con `errors` per campo.
 - `POST /api/auth/refresh` è anonimo, ruota il refresh token e rifiuta token scaduti,
-  revocati o già usati.
+  revocati o già usati. La rotazione è atomica anche con richieste concorrenti sullo
+  stesso token.
 - `POST /api/auth/logout` è anonimo e revoca solo il refresh token corrente.
 - Gli allegati usano `GET/POST /api/tickets/{id}/attachments` e
   `GET /api/tickets/{id}/attachments/{attachmentId}/download`; l'upload è
@@ -621,7 +626,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
 - I test email usano fake di `IEmailService` o verificano solo configurazione/composizione;
   non aprono connessioni SMTP reali.
-- Esegui sempre l'intera suite unitaria: attualmente 67 test, tutti verdi in Debug e Release.
+- Esegui sempre l'intera suite unitaria: attualmente 116 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -632,14 +637,21 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - `HELPDESK_INTEGRATION_CONNECTION` deve contenere il nome del database di test; il codice
   rifiuta nomi che non contengono `integration` o che puntano a `helpdesk`.
 - All'avvio la fixture ricrea lo schema `public`, applica le migrazioni e carica il seed demo.
-- I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
-  token, visibilità ticket/asset per ruolo, elenco utenti e filtro `role` per Admin/Tecnico,
-  assegnatari asset (`GET /api/assets/assignees`: Tecnico trova e assegna un UtenteBase,
-  Admin, UtenteBase `403`, anonimo `401`, soli campi minimi), flusso ticket,
-  immutabilità dei ticket `Closed` (commenti rifiutati per proprietario, Tecnico, Admin e
-  altro UtenteBase, commento vuoto, lunghezza massima, ticket inesistente e assenza di
-  effetti collaterali), upload/elenco/download degli allegati, audit trail (eventi,
-  filtri, paginazione, autorizzazioni, assenza di segreti), CORS (origine frontend
+- I test API coprono health check, autenticazione (email duplicata, creazione Admin di
+  ruoli elevati, ruolo sconosciuto, campi ai limiti, email oltre 256 caratteri, access
+  token scaduto/non valido, refresh concorrente con lo stesso token, logout ripetuto e
+  indipendenza dei dispositivi), rotazione/scadenza/revoca dei refresh token, visibilità
+  ticket/asset per ruolo, elenco utenti e filtro `role` per Admin/Tecnico, assegnatari
+  asset (`GET /api/assets/assignees`: Tecnico trova e assegna un UtenteBase, Admin,
+  UtenteBase `403`, anonimo `401`, soli campi minimi), flusso ticket, filtri singoli e
+  combinati, ricerca case-insensitive, `assignedToMe` per ruolo, assegnazione a utente
+  inesistente/non Tecnico o ticket chiuso, note obbligatorie per `Resolved`/`Closed`, no-op,
+  riaperture da `Resolved` e immutabilità dei ticket `Closed` (commenti, assegnazioni,
+  cambi stato e allegati rifiutati con assenza di effetti collaterali e audit), upload/
+  elenco/download degli allegati (tutte le estensioni/MIME ammesse, campioni rifiutati,
+  file vuoto, 10 MB esatti, 10 MB + 1, ticket chiuso con cleanup, `attachmentId` di altro
+  ticket, file fisico mancante, autorizzazioni), audit trail (eventi, filtri, paginazione,
+  autorizzazioni, assenza di segreti e del nome file originale), CORS (origine frontend
   ammessa e origine sconosciuta non ammessa), autorizzazione per ruolo e principali
   errori HTTP. I test email sono unitari: la suite di integrazione usa il provider Console
   e non invia email reali.
@@ -649,7 +661,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **67 test unitari + 55 test di integrazione**, tutti verdi.
+- Stato attuale: **116 test unitari + 100 test di integrazione**, tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
   61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
   integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
@@ -659,8 +671,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   `docs/user-flow-verification.md`.
 - Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
   - il frontend non ha ancora test automatici né suite E2E;
-  - copertura API/Worker incompleta su filtri, transizioni, duplicati asset, dashboard,
-    allegati ai limiti, audit e casi limite del Worker;
+  - copertura API/Worker ancora incompleta su asset, dashboard, audit e casi limite del
+    Worker; autenticazione, ticket e allegati sono ora coperti sui confini;
   - mancano la pagina pubblica `/register` e una gestione utenti Admin dedicata senza
     token.
   Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
@@ -670,6 +682,12 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   `GET /api/assets/assignees`, query CQRS `GetAssetAssigneesQuery` e DTO minimale; la
   protezione di `GET /api/users` è rimasta invariata e `TicketDetail`/`Audit` usano ancora
   i rispettivi endpoint.
+  Nel commit `test(api): cover auth ticket and attachment boundaries` sono stati aggiunti
+  i test sui confini di autenticazione, ticket e allegati, con storage fake nei test
+  unitari e directory temporanea isolata nei test di integrazione. Sono stati corretti due
+  casi limite scoperti durante la copertura: la registrazione con email oltre 256
+  caratteri non causa più `500` ma `400` di validazione (anche il login restituisce errori
+  per campo) e i metadati audit dell'upload non includono più il nome file originale.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
   frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
   inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni

@@ -102,4 +102,67 @@ public class TicketAttachmentTests
         Assert.DoesNotContain(".bat", TicketAttachment.AllowedExtensions);
         Assert.Contains(".pdf", TicketAttachment.AllowedExtensions);
     }
+
+    [Theory]
+    [InlineData("file.png", "image/png")]
+    [InlineData("file.jpg", "image/jpeg")]
+    [InlineData("file.jpeg", "image/jpeg")]
+    [InlineData("file.gif", "image/gif")]
+    [InlineData("file.pdf", "application/pdf")]
+    [InlineData("file.txt", "text/plain")]
+    [InlineData("file.log", "text/plain")]
+    [InlineData("file.csv", "text/csv")]
+    [InlineData("file.csv", "text/plain")]
+    [InlineData("file.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")]
+    [InlineData("file.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    [InlineData("file.zip", "application/zip")]
+    [InlineData("file.zip", "application/x-zip-compressed")]
+    public void Create_WithAllowedExtensionAndContentType_ShouldSucceed(string fileName, string contentType)
+    {
+        var attachment = TicketAttachment.Create(
+            TicketId,
+            AuthorId,
+            fileName,
+            contentType,
+            TicketAttachment.MaxFileSizeBytes,
+            "storage-key",
+            Now);
+
+        Assert.Equal(fileName, attachment.OriginalFileName);
+        Assert.Equal(contentType, attachment.ContentType);
+        Assert.Equal(TicketAttachment.MaxFileSizeBytes, attachment.SizeBytes);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(TicketAttachment.MaxFileSizeBytes + 1)]
+    public void Create_WithInvalidSize_ShouldThrow(long sizeBytes)
+    {
+        Assert.Throws<DomainException>(() => TicketAttachment.Create(
+            TicketId,
+            AuthorId,
+            "notes.txt",
+            "text/plain",
+            sizeBytes,
+            "storage-key",
+            Now));
+    }
+
+    [Theory]
+    [InlineData("notes.txt", "")]
+    [InlineData("notes.txt", "   ")]
+    [InlineData("notes.png", "image/jpeg")]
+    [InlineData("archive.rar", "application/zip")]
+    public void Create_WithRejectedContentTypeOrExtension_ShouldThrow(string fileName, string contentType)
+    {
+        Assert.Throws<DomainException>(() => TicketAttachment.Create(
+            TicketId,
+            AuthorId,
+            fileName,
+            contentType,
+            20,
+            "storage-key",
+            Now));
+    }
 }

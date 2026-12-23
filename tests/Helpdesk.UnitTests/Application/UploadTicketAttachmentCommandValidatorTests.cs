@@ -72,6 +72,33 @@ public class UploadTicketAttachmentCommandValidatorTests
         Assert.False(result.IsValid);
     }
 
+    [Fact]
+    public void ExactMaximumSize_ShouldPass()
+    {
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("contenuto"));
+
+        var result = _validator.Validate(NewCommand(
+            content,
+            "nota.txt",
+            "text/plain",
+            TicketAttachment.MaxFileSizeBytes));
+
+        Assert.True(result.IsValid);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void EmptyContentType_ShouldFail(string contentType)
+    {
+        using var content = new MemoryStream(Encoding.UTF8.GetBytes("contenuto"));
+
+        var result = _validator.Validate(NewCommand(content, "nota.txt", contentType, content.Length));
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, error => error.PropertyName == nameof(UploadTicketAttachmentCommand.ContentType));
+    }
+
     private static UploadTicketAttachmentCommand NewCommand(
         Stream content,
         string fileName,
