@@ -32,6 +32,10 @@ public class MaintenanceRunnerTests
         services.AddSingleton<IEmailService>(emailService);
 
         using var provider = services.BuildServiceProvider();
+        var clock = new Mock<IDateTimeProvider>();
+        clock
+            .SetupGet(provider => provider.UtcNow)
+            .Returns(new DateTimeOffset(2026, 1, 15, 10, 0, 0, TimeSpan.Zero));
         var runner = new MaintenanceRunner(
             provider.GetRequiredService<IServiceScopeFactory>(),
             Options.Create(new WorkerOptions
@@ -40,6 +44,7 @@ public class MaintenanceRunnerTests
                 SummaryRecipient = "admin@example.invalid",
                 DisableAutoClose = false
             }),
+            clock.Object,
             NullLogger<MaintenanceRunner>.Instance);
 
         await runner.RunAsync(CancellationToken.None);

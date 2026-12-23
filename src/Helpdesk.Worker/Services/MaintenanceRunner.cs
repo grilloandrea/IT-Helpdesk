@@ -18,6 +18,7 @@ namespace Helpdesk.Worker.Services;
 public sealed class MaintenanceRunner(
     IServiceScopeFactory scopeFactory,
     IOptions<WorkerOptions> options,
+    IDateTimeProvider clock,
     ILogger<MaintenanceRunner> logger)
 {
     private DateTimeOffset? _lastSummarySentAtUtc;
@@ -25,7 +26,7 @@ public sealed class MaintenanceRunner(
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var settings = options.Value;
-        var now = DateTimeOffset.UtcNow;
+        var now = clock.UtcNow;
 
         using var scope = scopeFactory.CreateScope();
         var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
