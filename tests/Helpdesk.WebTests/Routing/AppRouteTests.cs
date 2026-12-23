@@ -58,6 +58,68 @@ public sealed class AppRouteTests : WebTestContext
     }
 
     [Fact]
+    public void App_TechnicianUsersRoute_ShowsAccessDenied()
+    {
+        SetupAuthenticatedSession(TestData.TechnicianProfile());
+        Navigation.NavigateTo("/users");
+
+        var cut = Render<App>();
+
+        cut.WaitForAssertion(() => Assert.Contains("Accesso negato", cut.Markup));
+        Assert.DoesNotContain(Http.Requests, request => request.PathAndQuery.StartsWith("api/users"));
+    }
+
+    [Fact]
+    public void App_EndUserUsersRoute_ShowsAccessDenied()
+    {
+        SetupAuthenticatedSession(TestData.EndUserProfile());
+        Navigation.NavigateTo("/users");
+
+        var cut = Render<App>();
+
+        cut.WaitForAssertion(() => Assert.Contains("Accesso negato", cut.Markup));
+        Assert.DoesNotContain(Http.Requests, request => request.PathAndQuery.StartsWith("api/users"));
+    }
+
+    [Fact]
+    public void App_AdminUsersRoute_RendersUsers()
+    {
+        SetupAuthenticatedSession(TestData.AdminProfile());
+        Http.Handler = (request, _) =>
+        {
+            if (request.ApiPath() == "api/auth/me")
+            {
+                return Task.FromResult(TestResponses.Json(HttpStatusCode.OK, TestData.AdminProfile()));
+            }
+
+            Assert.Equal("api/users", request.ApiPath());
+            return Task.FromResult(TestResponses.Json(
+                HttpStatusCode.OK,
+                new[]
+                {
+                    new UserSummary(
+                        TestData.AdminId,
+                        "admin@helpdesk.local",
+                        "Ada",
+                        "Admin",
+                        "IT",
+                        [AppRoles.Admin])
+                }));
+        };
+        Navigation.NavigateTo("/users");
+
+        var cut = Render<App>();
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("Utenti", cut.Markup);
+            Assert.Contains("admin@helpdesk.local", cut.Markup);
+            Assert.Contains("Nuovo utente", cut.Markup);
+            Assert.DoesNotContain("Accesso negato", cut.Markup);
+        });
+    }
+
+    [Fact]
     public void App_TechnicianDashboardRoute_RendersDashboard()
     {
         SetupAuthenticatedSession(TestData.TechnicianProfile());

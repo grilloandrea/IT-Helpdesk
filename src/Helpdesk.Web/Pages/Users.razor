@@ -1,0 +1,365 @@
+@page "/users"
+@attribute [Authorize(Roles = AppRoles.Admin)]
+@inject HelpdeskApiClient Api
+
+<PageTitle>Utenti</PageTitle>
+
+<section class="page page-wide">
+    <header class="page-header">
+        <div>
+            <span class="eyebrow">Amministrazione</span>
+            <h1>Utenti</h1>
+            <p>
+                Elenco degli account e creazione di UtenteBase, Tecnico o Admin. La creazione è
+                riservata agli Admin e non restituisce token di sessione per il nuovo utente.
+            </p>
+        </div>
+    </header>
+
+    <form class="ticket-filters card" @onsubmit="ApplyFiltersAsync" @onsubmit:preventDefault="true">
+        <div class="filter-grid">
+            <div class="form-field">
+                <label for="users-role-filter">Filtra per ruolo</label>
+                <select id="users-role-filter" @bind="_roleFilter" @bind:after="LoadAsync">
+                    <option value="">Tutti i ruoli</option>
+                    @foreach (var role in AppRoles.All)
+                    {
+                        <option value="@role">@role</option>
+                    }
+                </select>
+            </div>
+        </div>
+
+        <div class="filter-actions">
+            <button type="button" class="btn btn-ghost btn-small" @onclick="ResetFilterAsync">
+                Azzera filtro
+            </button>
+            <span class="muted small" role="status">
+                @if (_loading)
+                {
+                    <text>Aggiornamento utenti...</text>
+                }
+                else
+                {
+                    @CountLabel
+                }
+            </span>
+        </div>
+    </form>
+
+    @if (_loading && !_hasLoaded)
+    {
+        <LoadingPanel Text="Caricamento utenti..." />
+    }
+    else
+    {
+        @if (!string.IsNullOrWhiteSpace(_listError))
+        {
+            <InlineAlert Message="@_listError" />
+            <div class="form-actions">
+                <button type="button" class="btn btn-primary" @onclick="LoadAsync">Riprova</button>
+            </div>
+        }
+
+        @if (_users.Count == 0 && !_loading && string.IsNullOrWhiteSpace(_listError))
+        {
+            <div class="card empty-state">
+                <h2>Nessun utente</h2>
+                <p>@EmptyMessage</p>
+                @if (HasActiveFilter)
+                {
+                    <button type="button" class="btn btn-ghost" @onclick="ResetFilterAsync">
+                        Azzera il filtro
+                    </button>
+                }
+            </div>
+        }
+        else if (_users.Count > 0)
+        {
+            <div class="table-wrap card">
+                <table class="data-table users-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Utente</th>
+                            <th scope="col">Reparto</th>
+                            <th scope="col">Ruoli</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var user in _users)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@user.FullName</strong>
+                                    <span class="ticket-id">@user.Email</span>
+                                </td>
+                                <td>@user.Department</td>
+                                <td>
+                                    <div class="badge-list">
+                                        @foreach (var role in user.Roles)
+                                        {
+                                            <span class="badge">@role</span>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+
+    <div class="card">
+        <h2>Nuovo utente</h2>
+        <p class="muted">
+            Crea un account con ruolo UtenteBase, Tecnico o Admin. La password viene inviata
+            solo all'API per l'hashing, non viene restituita né registrata e il campo viene
+            svuotato dopo la creazione.
+        </p>
+
+        <InlineAlert Message="@_success" Variant="success" />
+        <InlineAlert Message="@_createError" />
+
+        <EditForm Model="_model" OnValidSubmit="SubmitAsync" FormName="create-user" id="create-user-form">
+            <DataAnnotationsValidator />
+
+            <div class="filter-grid">
+                <div class="form-field">
+                    <label for="user-email">Email</label>
+                    <InputText id="user-email"
+                               @bind-Value="_model.Email"
+                               type="email"
+                               autocomplete="off"
+                               maxlength="256" />
+                    <ValidationMessage For="() => _model.Email" />
+                    <FieldErrors Errors="@ErrorsFor("Email")" />
+                </div>
+
+                <div class="form-field">
+                    <label for="user-password">Password</label>
+                    <InputText id="user-password"
+                               @bind-Value="_model.Password"
+                               type="password"
+                               autocomplete="new-password" />
+                    <ValidationMessage For="() => _model.Password" />
+                    <FieldErrors Errors="@ErrorsFor("Password")" />
+                    <p class="form-hint">Almeno 8 caratteri, con maiuscole, minuscole, numeri e simboli.</p>
+                </div>
+            </div>
+
+            <div class="filter-grid">
+                <div class="form-field">
+                    <label for="user-first-name">Nome</label>
+                    <InputText id="user-first-name"
+                               @bind-Value="_model.FirstName"
+                               autocomplete="off"
+                               maxlength="100" />
+                    <ValidationMessage For="() => _model.FirstName" />
+                    <FieldErrors Errors="@ErrorsFor("FirstName")" />
+                </div>
+
+                <div class="form-field">
+                    <label for="user-last-name">Cognome</label>
+                    <InputText id="user-last-name"
+                               @bind-Value="_model.LastName"
+                               autocomplete="off"
+                               maxlength="100" />
+                    <ValidationMessage For="() => _model.LastName" />
+                    <FieldErrors Errors="@ErrorsFor("LastName")" />
+                </div>
+            </div>
+
+            <div class="filter-grid">
+                <div class="form-field">
+                    <label for="user-department">Reparto</label>
+                    <InputText id="user-department"
+                               @bind-Value="_model.Department"
+                               autocomplete="off"
+                               maxlength="100" />
+                    <ValidationMessage For="() => _model.Department" />
+                    <FieldErrors Errors="@ErrorsFor("Department")" />
+                </div>
+
+                <div class="form-field">
+                    <label for="user-role">Ruolo</label>
+                    <InputSelect id="user-role" @bind-Value="_model.Role">
+                        @foreach (var role in AppRoles.All)
+                        {
+                            <option value="@role">@role</option>
+                        }
+                    </InputSelect>
+                    <ValidationMessage For="() => _model.Role" />
+                    <FieldErrors Errors="@ErrorsFor("Role")" />
+                </div>
+            </div>
+
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary" disabled="@_submitting">
+                    @(_submitting ? "Creazione in corso..." : "Crea utente")
+                </button>
+            </div>
+        </EditForm>
+    </div>
+</section>
+
+@code {
+    private static readonly IReadOnlyDictionary<string, string[]> NoFieldErrors =
+        new Dictionary<string, string[]>();
+
+    private static readonly HashSet<string> FormFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Email",
+        "Password",
+        "FirstName",
+        "LastName",
+        "Department",
+        "Role"
+    };
+
+    private readonly CreateUserModel _model = new();
+    private IReadOnlyList<UserSummary> _users = Array.Empty<UserSummary>();
+    private string _roleFilter = string.Empty;
+    private bool _loading = true;
+    private bool _hasLoaded;
+    private bool _submitting;
+    private string? _listError;
+    private string? _createError;
+    private string? _success;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = NoFieldErrors;
+    private int _loadVersion;
+
+    private bool HasActiveFilter => !string.IsNullOrWhiteSpace(_roleFilter);
+
+    private string CountLabel => _users.Count == 1 ? "1 utente" : $"{_users.Count} utenti";
+
+    private string EmptyMessage => HasActiveFilter
+        ? "Nessun utente corrisponde al ruolo selezionato."
+        : "Non ci sono utenti da mostrare.";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task ApplyFiltersAsync() => await LoadAsync();
+
+    private async Task ResetFilterAsync()
+    {
+        _roleFilter = string.Empty;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var version = ++_loadVersion;
+        _loading = true;
+        _listError = null;
+
+        try
+        {
+            var users = await Api.GetUsersAsync(
+                string.IsNullOrWhiteSpace(_roleFilter) ? null : _roleFilter);
+
+            if (version != _loadVersion)
+            {
+                return;
+            }
+
+            _users = users;
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
+        {
+            if (version == _loadVersion)
+            {
+                _listError = ApiErrorText.Describe(exception);
+            }
+        }
+        finally
+        {
+            if (version == _loadVersion)
+            {
+                _loading = false;
+                _hasLoaded = true;
+            }
+        }
+    }
+
+    private IReadOnlyList<string> ErrorsFor(string field)
+        => _fieldErrors.TryGetValue(field, out var errors) ? errors : Array.Empty<string>();
+
+    private async Task SubmitAsync()
+    {
+        if (_submitting)
+        {
+            return;
+        }
+
+        _submitting = true;
+        _createError = null;
+        _success = null;
+        _fieldErrors = NoFieldErrors;
+
+        try
+        {
+            var created = await Api.CreateUserAsync(new CreateUserRequest(
+                _model.Email.Trim(),
+                _model.Password,
+                _model.FirstName.Trim(),
+                _model.LastName.Trim(),
+                _model.Department.Trim(),
+                _model.Role));
+
+            _success = $"Utente {created.Email} creato con ruolo {string.Join(", ", created.Roles)}.";
+            ResetForm();
+            await LoadAsync();
+        }
+        catch (ApiException exception) when (exception.IsUnauthorized)
+        {
+            // The refresher cleared the local session; the router redirects to login.
+        }
+        catch (ApiException exception)
+        {
+            _fieldErrors = exception.FieldErrors;
+            _createError = BuildCreateError(exception);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+        {
+            _createError = ApiErrorText.Describe(exception);
+        }
+        finally
+        {
+            _model.Password = string.Empty;
+            _submitting = false;
+        }
+    }
+
+    private void ResetForm()
+    {
+        _model.Email = string.Empty;
+        _model.Password = string.Empty;
+        _model.FirstName = string.Empty;
+        _model.LastName = string.Empty;
+        _model.Department = string.Empty;
+        _model.Role = AppRoles.EndUser;
+    }
+
+    private string BuildCreateError(ApiException exception)
+    {
+        var unmatched = _fieldErrors
+            .Where(pair => !FormFields.Contains(pair.Key))
+            .SelectMany(pair => pair.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (unmatched.Count > 0)
+        {
+            return string.Join(" ", unmatched);
+        }
+
+        return _fieldErrors.Count > 0
+            ? "Controlla i campi evidenziati e riprova."
+            : exception.Message;
+    }
+}

@@ -179,6 +179,23 @@ public sealed class HelpdeskApiClient(
     }
 
     /// <summary>
+    /// Creates a user as Admin. The API does not return or persist
+    /// authentication tokens for the new account.
+    /// </summary>
+    public async Task<UserSummary> CreateUserAsync(
+        CreateUserRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(
+            () => CreateJsonRequest(HttpMethod.Post, "api/users", request),
+            cancellationToken);
+
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        return await ReadAsync<UserSummary>(response, cancellationToken);
+    }
+
+    /// <summary>
     /// Lists the minimal user data needed to assign an asset. Admins and
     /// Technicians receive every user accepted by the assign command.
     /// </summary>

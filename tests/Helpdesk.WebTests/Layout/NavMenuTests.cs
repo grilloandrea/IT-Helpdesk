@@ -21,6 +21,7 @@ public sealed class NavMenuTests : WebTestContext
         Assert.DoesNotContain("/assets", links);
         Assert.DoesNotContain("/dashboard", links);
         Assert.DoesNotContain("/audit", links);
+        Assert.DoesNotContain("/users", links);
     }
 
     [Fact]
@@ -36,6 +37,7 @@ public sealed class NavMenuTests : WebTestContext
         Assert.Contains("/assets", links);
         Assert.DoesNotContain("/dashboard", links);
         Assert.DoesNotContain("/audit", links);
+        Assert.DoesNotContain("/users", links);
     }
 
     [Fact]
@@ -48,6 +50,7 @@ public sealed class NavMenuTests : WebTestContext
         var links = cut.FindAll("a").Select(link => link.GetAttribute("href")).ToArray();
         Assert.Contains("/dashboard", links);
         Assert.DoesNotContain("/audit", links);
+        Assert.DoesNotContain("/users", links);
     }
 
     [Fact]
@@ -60,5 +63,6 @@ public sealed class NavMenuTests : WebTestContext
         var links = cut.FindAll("a").Select(link => link.GetAttribute("href")).ToArray();
         Assert.Contains("/dashboard", links);
         Assert.Contains("/audit", links);
+        Assert.Contains("/users", links);
     }
 }

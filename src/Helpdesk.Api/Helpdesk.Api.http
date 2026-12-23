@@ -202,6 +202,20 @@ Content-Type: application/json
 GET {{Helpdesk_Host}}/api/users
 Authorization: Bearer {{AdminToken}}
 
+### Crea utente (solo Admin; ruoli: UtenteBase, Tecnico, Admin; nessun token nella risposta)
+POST {{Helpdesk_Host}}/api/users
+Authorization: Bearer {{AdminToken}}
+Content-Type: application/json
+
+{
+  "email": "nuovo.tecnico@example.invalid",
+  "password": "Password123!",
+  "firstName": "Nuovo",
+  "lastName": "Tecnico",
+  "department": "IT Support",
+  "role": "Tecnico"
+}
+
 ### Elenco tecnici (per assegnazioni ticket)
 GET {{Helpdesk_Host}}/api/users?role=Tecnico
 Authorization: Bearer {{AdminToken}}

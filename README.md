@@ -53,7 +53,7 @@ IT-Helpdesk/
 │   ├── Helpdesk.Application/      # CQRS (MediatR), DTO, validatori, audit, interfacce
 │   ├── Helpdesk.Infrastructure/   # EF Core, PostgreSQL, Identity, JWT, email, storage allegati, seed
 │   ├── Helpdesk.Api/              # Web API, controller, middleware, Swagger
-│   ├── Helpdesk.Web/              # Blazor WebAssembly: ticket, asset, dashboard e audit
+│   ├── Helpdesk.Web/              # Blazor WebAssembly: ticket, asset, dashboard, audit e utenti
 │   └── Helpdesk.Worker/           # Background Service (email + auto-chiusura)
 ├── tests/
 │   ├── Helpdesk.UnitTests/         # xUnit: dominio, validatori, handler, Worker
@@ -369,6 +369,21 @@ Tecnici. Il dettaglio ticket continua a usare `GET /api/users?role=Tecnico` e la
 Audit continua a usare la directory Admin. Le regole sono applicate dal server e non
 vengono duplicate nel client.
 
+### Gestione utenti (Admin)
+
+La pagina `/users` è riservata agli Admin e collega `GET /api/users` e `POST /api/users`:
+
+- elenco di tutti gli utenti con filtro server-side per ruolo (Admin, Tecnico, UtenteBase);
+- form di creazione per UtenteBase, Tecnico o Admin, con validazione FluentValidation lato
+  server, gestione dell'email duplicata ed errori per campo;
+- la creazione amministrativa è un comando dedicato distinto dalla registrazione pubblica:
+  non restituisce né persiste token di sessione per il nuovo utente;
+- la password viene inviata solo all'API per l'hashing, non viene mostrata negli errori,
+  non viene registrata nei log e il campo viene svuotato dopo l'invio;
+- in questo step non sono disponibili modifica ruoli, cancellazione o reset password.
+
+![Frontend: gestione utenti riservata agli Admin](docs/web-users.png)
+
 ### Dashboard
 
 La pagina `/dashboard` è visibile ad Admin e Tecnico e mostra i KPI restituiti da
@@ -398,9 +413,10 @@ Componenti e servizi principali:
 - `Pages/Tickets.razor`, `Pages/TicketCreate.razor`, `Pages/TicketDetail.razor`;
 - `Pages/Login.razor`, `Pages/Register.razor`, `Services/LocalReturnUrl.cs`;
 - `Pages/Assets.razor`, `Pages/AssetCreate.razor`, `Pages/AssetDetail.razor`;
-- `Pages/Dashboard.razor`, `Pages/Audit.razor`;
-- `Models/TicketModels.cs`, `AssetModels.cs`, `DashboardModels.cs`, `AuditModels.cs` e
-  relativi helper di presentazione (`TicketDisplay`, `AssetDisplay`, `AuditDisplay`);
+- `Pages/Dashboard.razor`, `Pages/Audit.razor`, `Pages/Users.razor` (solo Admin);
+- `Models/TicketModels.cs`, `AssetModels.cs`, `DashboardModels.cs`, `AuditModels.cs`,
+  `CreateUserModel.cs`, `UserModels.cs` e relativi helper di presentazione (`TicketDisplay`,
+  `AssetDisplay`, `AuditDisplay`);
 - `Shared/TicketStatusBadge.razor`, `TicketPriorityBadge.razor`, `AssetStatusBadge.razor`,
   `StatCard.razor`, `InlineAlert.razor`, `FieldErrors.razor`;
 - `wwwroot/js/download.js`: download dei file tramite stream Blazor.
@@ -461,6 +477,7 @@ su visibilità e operazioni consentite.
 | PUT | `/api/assets/{id}/unassign` | Admin, Tecnico | Rimuove assegnazione |
 | PUT | `/api/assets/{id}/status` | Admin, Tecnico | Disponibile / In riparazione / Dismesso |
 | GET | `/api/users` | Admin, Tecnico | Elenco utenti (Admin tutti, Tecnico solo tecnici; filtro `role`) |
+| POST | `/api/users` | Admin | Crea un utente (UtenteBase, Tecnico o Admin) senza restituire token |
 | GET | `/api/dashboard/summary` | Admin, Tecnico | KPI aggregati |
 | GET | `/api/audit` | Admin | Audit trail paginato con filtri |
 
@@ -488,7 +505,9 @@ caratteri; i campi anagrafici accettano al massimo 100 caratteri. La registrazio
 anonima accetta solo email, password, nome, cognome e reparto e crea esclusivamente un
 `UtenteBase`: non espone alcun campo ruolo e i ruoli elevati restano riservati a un Admin
 autenticato. In produzione, con il seed demo disabilitato, `/register` è il modo con cui
-un visitatore può creare autonomamente il proprio account `UtenteBase`.
+un visitatore può creare autonomamente il proprio account `UtenteBase`. La creazione
+amministrativa usa invece `POST /api/users`, è riservata agli Admin, accetta solo i ruoli
+di `Roles.All` e non restituisce né persiste token di autenticazione per il nuovo utente.
 
 ### Allegati ai ticket
 
@@ -706,8 +725,8 @@ dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
 La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
-prodotto **188 test unitari + 129 test frontend bUnit + 117 test di integrazione +
-10 test E2E Playwright** verdi, format pulito, smoke test API locale con **22 controlli
+prodotto **212 test unitari + 143 test frontend bUnit + 133 test di integrazione +
+11 test E2E Playwright** verdi, format pulito, smoke test API locale con **22 controlli
 superati**, Worker `--run-once` e frontend verificati su login, ticket, asset, dashboard e
 audit, più smoke test manuale del ticket chiuso in sola lettura (API `400` per proprietario,
 Tecnico e Admin, dettaglio frontend senza form di commento o allegato) e dei flussi
@@ -719,11 +738,17 @@ dashboard, filtri combinati audit, pagina estrema senza overflow e assenza di te
 nei metadati. Lo smoke test manuale della registrazione pubblica ha superato **14
 controlli**: registrazione senza campo ruolo, creazione del solo `UtenteBase`,
 `GET /api/auth/me`, creazione ticket, logout con refresh revocato, nuovo login, ticket
-visibile, email duplicata rifiutata, ruolo Admin rifiutato e `401` senza token. La
+visibile, email duplicata rifiutata, ruolo Admin rifiutato e `401` senza token. Lo smoke
+test manuale della gestione utenti Admin ha superato **29 controlli**: Swagger con
+`POST /api/users`, creazione di UtenteBase/Tecnico/Admin senza campi token nella risposta,
+login dei nuovi account con ruolo corretto, accesso del nuovo Admin all'audit, email
+duplicata, ruolo sconosciuto, campi obbligatori, `403` per Tecnico e UtenteBase, `401`
+anonimo e regressione delle directory utenti/assegnatari asset. La
 copertura dei confini Worker verifica auto-close, cutoff, esclusione
 `Closed`, note automatiche preservate, audit di sistema, invio giornaliero, encoding HTML,
 retry su errore SMTP e comportamento di `--run-once`. La suite E2E Playwright copre i
-flussi browser per ruolo, la registrazione pubblica, deep link, logout, viewport mobile e
+flussi browser per ruolo, la registrazione pubblica, la creazione amministrativa di un
+Tecnico con successivo login, deep link, logout, viewport mobile e
 stati di errore API; è stata eseguita tre volte consecutive senza flakiness in locale e
 viene eseguita anche dalla CI nel job dedicato.
 
@@ -734,10 +759,10 @@ quattro job separati su `ubuntu-latest`:
 
 | Job | Cosa esegue | Note |
 |---|---|---|
-| **Build & unit tests** | `dotnet restore`, `dotnet build` Release di `ITHelpdesk.sln` con `--warnaserror`, poi `dotnet test` della soluzione | 188 test unitari + 129 test frontend bUnit; `IntegrationTests` ed `E2ETests` restano fuori dalla soluzione e non richiedono PostgreSQL o browser in questo job |
+| **Build & unit tests** | `dotnet restore`, `dotnet build` Release di `ITHelpdesk.sln` con `--warnaserror`, poi `dotnet test` della soluzione | 212 test unitari + 143 test frontend bUnit; `IntegrationTests` ed `E2ETests` restano fuori dalla soluzione e non richiedono PostgreSQL o browser in questo job |
 | **Format check** | `dotnet format --verify-no-changes --no-restore` su `ITHelpdesk.sln`, `Helpdesk.IntegrationTests.csproj` e `Helpdesk.E2ETests.csproj` | Copre anche `Helpdesk.UnitTests` e `Helpdesk.WebTests` tramite la soluzione |
-| **Integration tests (PostgreSQL 18)** | Servizio `postgres:18` con health check `pg_isready`, database `helpdesk_integration`, credenziali effimere del job, poi build e test di `tests/Helpdesk.IntegrationTests` | 117 test HTTP/API su PostgreSQL reale; nessun database esterno o segreto reale |
-| **E2E tests (Playwright)** | Servizio `postgres:18` con health check, database `helpdesk_integration`, credenziali effimere del job, installazione di Chromium con dipendenze di sistema e test di `tests/Helpdesk.E2ETests` | 10 scenari browser, inclusa la registrazione pubblica; trace e screenshot vengono caricati come artefatto **solo in caso di fallimento**, con credenziali e token rimossi dal trace prima dell'upload |
+| **Integration tests (PostgreSQL 18)** | Servizio `postgres:18` con health check `pg_isready`, database `helpdesk_integration`, credenziali effimere del job, poi build e test di `tests/Helpdesk.IntegrationTests` | 133 test HTTP/API su PostgreSQL reale; nessun database esterno o segreto reale |
+| **E2E tests (Playwright)** | Servizio `postgres:18` con health check, database `helpdesk_integration`, credenziali effimere del job, installazione di Chromium con dipendenze di sistema e test di `tests/Helpdesk.E2ETests` | 11 scenari browser, inclusi registrazione pubblica e gestione utenti Admin; trace e screenshot vengono caricati come artefatto **solo in caso di fallimento**, con credenziali e token rimossi dal trace prima dell'upload |
 
 La connection string della CI è costruita con valori effimeri del job
 (`Host=localhost;Port=5432;Database=helpdesk_integration;Username=helpdesk_ci;Password=helpdesk_ci_ephemeral`)
@@ -754,10 +779,10 @@ gira solo su schedule o `workflow_dispatch`.
 
 | Suite | Progetto | Test | Esecuzione automatica in CI | Cosa copre |
 |---|---|---:|---|---|
-| Unitari | `tests/Helpdesk.UnitTests` | 188 | Job **Build & unit tests** tramite `ITHelpdesk.sln` | Dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`, `AuditEvent`), validatori, handler con storage fake, transizioni asset, audit, provider email e Worker (`MaintenanceRunner`, `--run-once`, loop) |
-| Frontend bUnit | `tests/Helpdesk.WebTests` | 129 | Job **Build & unit tests** tramite `ITHelpdesk.sln` | Componenti Blazor, sessione e refresh, login e registrazione pubblica, `returnUrl`, logout, routing per ruolo, form, filtri, stati loading/empty/error e accesso negato |
-| Integrazione | `tests/Helpdesk.IntegrationTests` | 117 | Job **Integration tests (PostgreSQL 18)** con service container e database `helpdesk_integration` | API HTTP completa su PostgreSQL 18: health, auth, registrazione pubblica, refresh/logout, ticket, allegati, asset, dashboard, audit, CORS, autorizzazioni e casi limite |
-| E2E browser | `tests/Helpdesk.E2ETests` | 10 | Job **E2E tests (Playwright)** con service container PostgreSQL 18 e Chromium headless | Flussi browser per anonimo, registrazione pubblica, UtenteBase, Tecnico e Admin, upload/download allegati, audit, logout e route protette, viewport mobile, errori API/rete con retry |
+| Unitari | `tests/Helpdesk.UnitTests` | 212 | Job **Build & unit tests** tramite `ITHelpdesk.sln` | Dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`, `AuditEvent`), validatori, handler con storage fake, transizioni asset, audit, provider email, gestione utenti Admin e Worker (`MaintenanceRunner`, `--run-once`, loop) |
+| Frontend bUnit | `tests/Helpdesk.WebTests` | 143 | Job **Build & unit tests** tramite `ITHelpdesk.sln` | Componenti Blazor, sessione e refresh, login e registrazione pubblica, pagina utenti Admin, `returnUrl`, logout, routing per ruolo, form, filtri, stati loading/empty/error e accesso negato |
+| Integrazione | `tests/Helpdesk.IntegrationTests` | 133 | Job **Integration tests (PostgreSQL 18)** con service container e database `helpdesk_integration` | API HTTP completa su PostgreSQL 18: health, auth, registrazione pubblica, creazione utenti Admin, refresh/logout, ticket, allegati, asset, dashboard, audit, CORS, autorizzazioni e casi limite |
+| E2E browser | `tests/Helpdesk.E2ETests` | 11 | Job **E2E tests (Playwright)** con service container PostgreSQL 18 e Chromium headless | Flussi browser per anonimo, registrazione pubblica, UtenteBase, Tecnico e Admin, gestione utenti Admin con login del nuovo Tecnico, upload/download allegati, audit, logout e route protette, viewport mobile, errori API/rete con retry |
 | Formattazione | Soluzione + progetti di test fuori soluzione | — | Job **Format check** | `dotnet format --verify-no-changes` su `ITHelpdesk.sln`, `Helpdesk.IntegrationTests` e `Helpdesk.E2ETests` |
 
 Restano manuali: lo smoke test live contro il deploy Render/Neon
@@ -770,7 +795,8 @@ La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono 
 unitari + 41 di integrazione, aggiornata con la correzione dei commenti sui ticket chiusi
 (B-01), l'elenco dedicato degli assegnatari asset (B-02), i nuovi test sui confini di
 autenticazione, ticket e allegati, la copertura completa di asset, dashboard e audit, i
-confini del Worker, la copertura frontend con bUnit e la suite E2E Playwright. La matrice
+confini del Worker, la copertura frontend con bUnit, la suite E2E Playwright, la
+registrazione pubblica e la gestione utenti Admin (B-05). La matrice
 registra anche i bug e i gap ancora aperti.
 
 ### Test unitari
@@ -782,8 +808,9 @@ dotnet test ITHelpdesk.sln -c Release
 ```
 
 Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`,
-`AuditEvent`), validatori FluentValidation (inclusi i confini di registrazione, login,
-ticket, allegati, asset, dashboard e audit), handler con storage fake o mock, transizioni
+`AuditEvent`), validatori FluentValidation (inclusi i confini di registrazione, creazione
+utenti Admin, login, ticket, allegati, asset, dashboard e audit), handler con storage fake o
+mock, autorizzazione Admin e assenza di token nella creazione utenti, transizioni
 asset e no-op senza audit, creazione degli eventi di audit, composizione del provider email
 e Worker con `MaintenanceRunner`/`WorkerRunOnce`/`DailyMaintenanceWorker`, `IDateTimeProvider`
 e `IEmailService` fake: auto-close abilitato/disabilitato, cutoff esatto e oltre, esclusione
@@ -807,8 +834,11 @@ rete o database. Copre:
 - creazione ticket/asset con errori per campo e doppio submit, filtri e reset, risposte
   fuori ordine, stati loading/empty/error, pulsanti nascosti per ruolo, ticket `Closed` e
   asset `Retired` di sola lettura, note di risoluzione e form di assegnazione;
-- `HelpdeskApiClient` e `AuthService` con risposte `ProblemDetails`, query string e
-  rotazione della sessione.
+- pagina `/users` Admin: elenco e filtro per ruolo, form di creazione UtenteBase/Tecnico/
+  Admin, errori per campo, email duplicata, doppio submit, svuotamento della password dopo
+  l'invio, assenza di token nella risposta e accesso negato per Tecnico e UtenteBase;
+- `HelpdeskApiClient` e `AuthService` con risposte `ProblemDetails`, query string,
+  creazione utenti Admin e rotazione della sessione.
 
 I test frontend usano i servizi reali con dipendenze fake e non duplicano le regole di
 dominio nel client. Il progetto Web viene compilato ed eseguito dalla soluzione e dal job
@@ -853,7 +883,7 @@ dotnet test tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj -c Release
 dotnet format tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj --verify-no-changes
 ```
 
-Scenari coperti (10 test, dati unici per esecuzione, selettori accessibili e attese
+Scenari coperti (11 test, dati unici per esecuzione, selettori accessibili e attese
 Playwright senza sleep arbitrari):
 
 - anonimo: deep link a `/tickets`, redirect al login con `returnUrl` e ritorno alla pagina
@@ -868,6 +898,9 @@ Playwright senza sleep arbitrari):
   aggiornamento, assegnazione di un asset a un UtenteBase tramite l'elenco dedicato;
 - Admin: creazione asset, consultazione/filtro/paginazione/reset dell'audit e controlli
   riservati;
+- Admin: dalla pagina `/users` crea un nuovo Tecnico con password, verifica elenco e
+  svuotamento del campo password, esce e accede con il nuovo account verificando ruolo,
+  dashboard e accesso negato a `/users` e alle azioni riservate;
 - logout con cancellazione della sessione e blocco delle route protette;
 - viewport mobile con menu di navigazione;
 - stati di errore API (`ProblemDetails` e errore di rete) con recupero tramite “Riprova”.
@@ -884,9 +917,11 @@ Neon.
 I test di integrazione usano PostgreSQL reale, applicano le migrazioni EF Core e
 verificano l'API HTTP completa: health check, autenticazione, registrazione pubblica
 (payload senza ruolo, creazione solo `UtenteBase`, ruolo elevato rifiutato, errori per
-campo, email duplicata), visibilità per ruolo, ticket, asset, dashboard, audit trail,
-autorizzazioni, paginazione, CORS e casi di errore. Non usano Docker, Testcontainers,
-InMemory o SQLite.
+campo, email duplicata), creazione amministrativa utenti (Admin crea ogni ruolo senza token
+né refresh token persistiti, Tecnico/UtenteBase `403`, anonimo `401`, duplicati, ruoli e
+campi non validi, regressione delle directory ticket/asset), visibilità per ruolo, ticket,
+asset, dashboard, audit trail, autorizzazioni, paginazione, CORS e casi di errore. Non
+usano Docker, Testcontainers, InMemory o SQLite.
 
 Il progetto è volutamente fuori da `ITHelpdesk.sln`, così `dotnet test ITHelpdesk.sln`
 resta eseguibile senza un database locale; la CI lo esegue esplicitamente nel job
@@ -909,8 +944,8 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **188 test unitari + 129 test frontend bUnit + 117 test di integrazione +
-10 test E2E Playwright**, tutti verdi.
+Stato attuale: **212 test unitari + 143 test frontend bUnit + 133 test di integrazione +
+11 test E2E Playwright**, tutti verdi.
 
 ---
 
@@ -940,7 +975,11 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 - Password hashata da ASP.NET Core Identity (PBKDF2), mai salvata in chiaro.
 - JWT HS256 con issuer/audience/scadenza validati; chiave configurabile (in produzione usare user-secrets o variabili d'ambiente).
 - Refresh token opachi, salvati solo come hash SHA-256, con rotazione obbligatoria, scadenza e revoca per singolo dispositivo.
-- Autorizzazione per ruolo con `[Authorize(Roles = ...)]`.
+- Autorizzazione per ruolo con `[Authorize(Roles = ...)]`; la creazione utenti è riservata
+  agli Admin e il ruolo è ricontrollato nell'handler.
+- La creazione amministrativa di utenti non restituisce né persiste token di sessione per
+  il nuovo account; la password non viene mai registrata nei log, restituita nelle
+  risposte o inclusa nei messaggi di errore.
 - Un `UtenteBase` vede solo i propri ticket, i propri asset e i propri allegati; un Tecnico vede la coda; un Admin vede tutto.
 - Upload con allowlist di estensioni/content type, limite a 10 MB, nomi interni casuali e protezione da path traversal.
 - Audit trail append-only, scritto nella stessa unità di lavoro della modifica e consultabile solo dagli Admin.
@@ -955,9 +994,9 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 
 ## Prossimi passi (idee per il portfolio)
 
-- Gestione utenti Admin dedicata senza restituire token (la pagina pubblica `/register`
-  esiste già e crea solo `UtenteBase`).
 - Storage oggetti gratuito per allegati persistenti e SMTP compatibile con il piano free.
+- Eventuale estensione della gestione utenti con modifica ruoli, disattivazione o reset
+  password, in uno step separato con relative regole e test.
 
 ---
 

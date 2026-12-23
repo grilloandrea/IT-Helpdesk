@@ -1,3 +1,4 @@
+using Helpdesk.Application.Auth.Commands.CreateUser;
 using Helpdesk.Application.Auth.Queries.GetUsers;
 using Helpdesk.Domain.Constants;
 using MediatR;
@@ -18,4 +19,16 @@ public sealed class UsersController(IMediator mediator) : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetUsers([FromQuery] string? role, CancellationToken cancellationToken)
         => Ok(await mediator.Send(new GetUsersQuery(role), cancellationToken));
+
+    /// <summary>
+    /// Crea un utente con ruolo UtenteBase, Tecnico o Admin (solo Admin).
+    /// Non restituisce e non persiste token di autenticazione per il nuovo utente.
+    /// </summary>
+    [HttpPost]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> CreateUser(CreateUserCommand command, CancellationToken cancellationToken)
+    {
+        var user = await mediator.Send(command, cancellationToken);
+        return Created("/api/users", user);
+    }
 }

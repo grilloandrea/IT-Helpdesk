@@ -137,6 +137,30 @@ logout → nuovo login. Lo smoke test manuale del flusso API ha superato 14 cont
 (registrazione senza ruolo, solo `UtenteBase`, profilo, ticket, logout, refresh revocato,
 nuovo login, email duplicata, ruolo Admin rifiutato e `401` senza token).
 
+**Aggiornamento successivo (gestione utenti Admin):** la suite attuale conta **212 test
+unitari + 143 test frontend bUnit + 133 test di integrazione + 11 test E2E Playwright**,
+tutti verdi. È stata aggiunta la gestione utenti minima riservata agli Admin: comando
+CQRS dedicato `CreateUserCommand` distinto dalla registrazione pubblica, che condivide con
+essa solo l'implementazione Identity di creazione utente. `POST /api/users` è protetto da
+`[Authorize(Roles = Roles.Admin)]`, ricontrolla il ruolo nell'handler, accetta solo ruoli di
+`Roles.All`, valida email/password/campi con FluentValidation, gestisce email duplicate
+(`400` con `errors.UserCreation`) e **non restituisce né persiste token o refresh token**
+per il nuovo utente. La nuova pagina `/users` (voce menu e route visibili solo agli Admin)
+offre elenco con filtro server-side per ruolo e form di creazione di UtenteBase, Tecnico o
+Admin: gestisce errori per campo, email duplicata, `401`, rete/timeout e doppio submit; la
+password non viene mai mostrata negli errori o nei log, non viene restituita dall'API e il
+campo viene svuotato dopo ogni invio. Non sono state introdotte modifica ruoli,
+cancellazione o reset password. In produzione non vengono creati account demo o persistenti
+non necessari: gli utenti aggiuntivi sono creati on demand dall'Admin. Lo smoke test
+manuale del flusso API ha superato **29 controlli** (Swagger, creazione di ogni ruolo senza
+campi token, login dei nuovi account, accesso del nuovo Admin all'audit, email duplicata,
+ruolo sconosciuto, campi obbligatori, `403` per Tecnico/UtenteBase, `401` anonimo e
+regressione delle directory utenti/assegnatari asset). La copertura automatica include test
+unitari su validator/handler, test bUnit della pagina e dei permessi di route, test di
+integrazione per ogni ruolo creatore/creato, assenza di token e refresh token persistiti,
+duplicati, input non validi e directory ticket/asset, e uno scenario E2E Admin che crea un
+Tecnico dalla UI e accede con il nuovo account.
+
 ## Esito della baseline
 
 Ambiente: Windows, .NET SDK `11.0.100` con target `net10.0`, PostgreSQL 18 locale attivo.
@@ -192,10 +216,10 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
 | Autenticazione | `/`, `/login`, `/register`; `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout` | Home, login e registrazione pubblica; registrazione pubblica come solo `UtenteBase`; login; rotazione refresh token; logout del token corrente | `GET /api/auth/me` senza token (`401`); registrazione con ruolo elevato (`403`); accesso alle aree protette | Email duplicata, creazione ruoli elevati da Admin, ruolo sconosciuto, campi ai limiti (100/101 caratteri, password 7/8, email >256), access token scaduto/non valido, refresh concorrente, logout ripetuto e indipendenza dispositivi coperti a integrazione; payload pubblico senza campo ruolo, ruolo Admin iniettato rifiutato senza creare utenti ed errori di validazione per campo coperti a integrazione; login, registrazione con payload senza ruolo, errori per campo, email duplicata, `401`, rete non disponibile, fallimento recupero profilo, `returnUrl` sicuri, doppio submit, redirect da autenticato, logout e sessione scaduta coperti da bUnit; deep link anonimo, ritorno dopo login e scenario registrazione → ticket → logout → nuovo login coperti da E2E Playwright; pagina `/register` disponibile con collegamenti bidirezionali al login | A-I, A-W, A-E, M |
-| Route protette | `/account`, `/tickets`, `/tickets/new`, `/tickets/{id}`, `/assets`, `/assets/{id}`, `/assets/new`, `/dashboard`, `/audit` | Nessuna: redirect a `/login?returnUrl=...` | Accesso diretto alle pagine | Redirect con `returnUrl` e accesso negato per ruolo coperti da bUnit; `returnUrl` esterno/protocol-relative/backslash viene ignorato e torna a `/account`; deep link anonimo e blocco delle route dopo logout coperti da E2E Playwright | A-W, A-E, M |
+| Route protette | `/account`, `/tickets`, `/tickets/new`, `/tickets/{id}`, `/assets`, `/assets/{id}`, `/assets/new`, `/dashboard`, `/audit`, `/users` | Nessuna: redirect a `/login?returnUrl=...` | Accesso diretto alle pagine | Redirect con `returnUrl` e accesso negato per ruolo coperti da bUnit; `returnUrl` esterno/protocol-relative/backslash viene ignorato e torna a `/account`; deep link anonimo e blocco delle route dopo logout coperti da E2E Playwright; `/users` negata a Tecnico e UtenteBase in bUnit/E2E | A-W, A-E, M |
 | Ticket | `/api/tickets`, `/api/tickets/{id}`, `/api/tickets/{id}/comments`, `/api/tickets/{id}/attachments*` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT | Manca test sistematico di ogni endpoint senza token | A-I (solo `GET /api/tickets`), M |
 | Asset | `/api/assets`, `/api/assets/{id}`, `/api/assets/{id}/assign`, `/api/assets/{id}/unassign`, `/api/assets/{id}/status`, `/api/assets/assignees` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT, incluso l'elenco assegnatari | Tutti i verbi principali (`GET` elenco/dettaglio, `POST`, `PUT` assign/unassign/status) e `GET /api/assets/assignees` coperti a integrazione con `401` | A-I |
-| Utenti e assegnatari asset | `GET /api/users`, `GET /api/assets/assignees` | Nessuna | `401` senza JWT | Non esiste una directory pubblica né un endpoint assegnatari aperto | A-I |
+| Utenti e assegnatari asset | `GET/POST /api/users`, `GET /api/assets/assignees` | Nessuna | `401` senza JWT, incluso `POST /api/users` | Non esiste una directory pubblica né un endpoint assegnatari aperto; la creazione amministrativa è riservata agli Admin | A-I |
 | Dashboard | `GET /api/dashboard/summary` | Nessuna | `401` senza JWT | — | A-I |
 | Audit | `GET /api/audit` | Nessuna | `401` senza JWT | — | A-I |
 | Worker | Nessuna route o endpoint | Nessuna | Non esposto agli utenti | È un processo/hosted service di sistema | — |
@@ -204,11 +228,11 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
-| Autenticazione e profilo | `/login`, `/account`; `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me` | Login, refresh, logout, lettura del proprio profilo | Creazione di utenti con ruolo elevato; `GET /api/users` | Sessione in `sessionStorage` (assente/corrotto/bloccato), scadenza access token, refresh riuscito/rifiutato/errore di rete, richieste `401` concorrenti, profilo e logout coperti da bUnit; profilo e sessione coperti a integrazione; logout e ritorno al login coperti da E2E Playwright | A-I, A-W, A-E, M |
+| Autenticazione e profilo | `/login`, `/account`; `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me` | Login, refresh, logout, lettura del proprio profilo | Creazione di utenti (`POST /api/users`); `GET /api/users`; pagina `/users` | Sessione in `sessionStorage` (assente/corrotto/bloccato), scadenza access token, refresh riuscito/rifiutato/errore di rete, richieste `401` concorrenti, profilo e logout coperti da bUnit; profilo e sessione coperti a integrazione; `POST /api/users` e `/users` negati (`403`/Accesso negato) coperti a integrazione, bUnit ed E2E Playwright | A-I, A-W, A-E, M |
 | Ticket proprietario | `/tickets`, `/tickets/new`, `/tickets/{id}`; `GET/POST /api/tickets`, `GET /api/tickets/{id}`, `POST /api/tickets/{id}/comments` | Vedere solo i propri ticket, crearne di nuovi, leggere il dettaglio, commentare i propri ticket non chiusi | Assegnare (`403`), cambiare stato (`403`), vedere ticket altrui (`403`), commentare un ticket chiuso (`400` senza effetti collaterali) | La UI nasconde i commenti sui ticket chiusi e l'API li rifiuta nel dominio (B-01 risolto); commenti vuoti/lunghi, lunghezza massima 4000, ticket inesistente e assenza di effetti collaterali coperti a integrazione; filtri singoli/combinati, ricerca case-insensitive e `assignedToMe` per ruolo coperti a integrazione; creazione con errori per campo/doppio submit, filtri/reset, risposte fuori ordine, loading/empty/error e dettaglio senza form gestionali coperti da bUnit; creazione ticket, commento, ticket altrui nascosto e azioni manageriali assenti coperti da E2E Playwright; limite 200 non coperto | A-I, A-W, A-E, M |
 | Allegati | `/api/tickets/{id}/attachments`, `/api/tickets/{id}/attachments/{attachmentId}/download` | Caricare, elencare e scaricare allegati dei propri ticket | Allegati di ticket altrui (`403`) | Upload su ticket chiuso rifiutato con cleanup; file vuoto, 10 MB esatti, 10 MB + 1, tutte le estensioni/MIME ammesse, campioni rifiutati, `attachmentId` di altro ticket, file fisico mancante e autorizzazioni upload/list/download coperti a integrazione; cleanup dopo errore di persistenza coperto a unità con storage fake; il form di upload è nascosto sui ticket `Closed` anche nella UI (bUnit); upload e download con nome file originale e contenuto verificati coperti da E2E Playwright (header `Content-Disposition` esposto via CORS, B-06 risolto) | A-U, A-I, A-W, A-E, M |
 | Asset | `/assets`, `/assets/{id}`; `GET /api/assets`, `GET /api/assets/{id}` | Vedere solo gli asset assegnati a sé e il relativo dettaglio; vista di sola lettura | Creare asset (`403`), assegnare/rimuovere assegnazione/cambiare stato (`403`), vedere asset non assegnati a sé (`403`) | Visibilità con filtri/ricerca, dettaglio altrui `403` e operazioni manageriali `403` coperti a integrazione; l'asset dismesso non è assegnabile né visibile all'UtenteBase; vista di sola lettura e controlli nascosti coperti da bUnit; route manageriali negate e creazione asset nascosta coperti da E2E Playwright | A-I, A-W, A-E, M |
-| Utenti | `GET /api/users`, `GET /api/assets/assignees` | Nessuna | `403` su entrambi gli endpoint | Restrizione verificata a livello integrazione per directory e assegnatari asset | A-I |
+| Utenti | `GET/POST /api/users`, `GET /api/assets/assignees`; route `/users` | Nessuna | `403` su entrambi gli endpoint e su `POST /api/users`; pagina `/users` "Accesso negato" | Restrizione verificata a livello integrazione per directory, creazione utenti e assegnatari asset; route negata coperta da bUnit ed E2E Playwright | A-I, A-W, A-E |
 | Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Nessuna | Pagina "Accesso negato"; API `403` | Verificato nello smoke API e coperto a integrazione per ruolo; accesso negato alla route coperto da bUnit e da E2E Playwright | A-I, A-W, A-E, M |
 | Audit | `/audit`; `GET /api/audit` | Nessuna | Pagina "Accesso negato"; API `403` | Accesso negato alla route coperto da bUnit e da E2E Playwright | A-I, A-W, A-E, M |
 | Worker | Nessuna route | Subisce la chiusura automatica dei propri ticket inattivi e vede l'effetto nell'elenco/dettaglio | Non avvia/configura il Worker dal frontend | Soglia, cutoff, esclusione `Closed`, note automatiche e audit di sistema coperti a unità; il Worker live su Render resta un caveat esterno | A-U, M |
@@ -220,18 +244,18 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Autenticazione e profilo | Come UtenteBase proprietario | Login, refresh, logout, proprio profilo | Ruoli elevati | Stessi limiti del proprietario | A-I, M |
 | Ticket altrui | `/tickets/{id}`; `GET /api/tickets/{id}`, commenti e allegati | Nessuna sui ticket di altri | Dettaglio (`403`), commenti (`403`), elenco/download allegati (`403`), upload (`403`) | Non è verificato manualmente nel browser il messaggio di errore su deep link; l'upload verso ticket altrui non ha test integrazione dedicato | A-I (dettaglio, elenco/download), M (solo elenco proprio) |
 | Asset altrui | `/assets/{id}`; `GET /api/assets/{id}` | Vedere solo i propri asset | Dettaglio di asset non assegnati a sé (`403`); operazioni manageriali (`403`) | Nessun test su UI per errore di dettaglio asset altrui; dettaglio e visibilità coperti a integrazione | A-I |
-| Utenti, Dashboard, Audit, assegnatari | `GET /api/users`, `GET /api/assets/assignees`, `GET /api/dashboard/summary`, `GET /api/audit`; route `/dashboard`, `/audit` | Nessuna | API `403`; pagine "Accesso negato" | `GET /api/assets/assignees` verificato `403` a integrazione; dashboard `403` coperta a integrazione; `GET /api/users` e `GET /api/audit` coperti | A-I (utenti, assegnatari, dashboard, audit), M (pagine) |
+| Utenti, Dashboard, Audit, assegnatari | `GET/POST /api/users`, `GET /api/assets/assignees`, `GET /api/dashboard/summary`, `GET /api/audit`; route `/dashboard`, `/audit`, `/users` | Nessuna | API `403`; pagine "Accesso negato" | `GET /api/assets/assignees` verificato `403` a integrazione; dashboard `403` coperta a integrazione; `GET /api/users`, `POST /api/users` e `GET /api/audit` coperti; route `/users` negata in bUnit/E2E | A-I (utenti, assegnatari, dashboard, audit), A-W, A-E, M (pagine) |
 | Worker | Nessuna route | Subisce le stesse regole del Worker | — | Stesse regole del Worker coperte a unità per cutoff, esclusione `Closed` e note automatiche | A-U |
 
 ### 4. Tecnico
 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
-| Autenticazione e profilo | `/login`, `/account`; endpoint auth | Login, refresh, logout, profilo | Creazione asset, audit | Login, logout, profilo, menu per ruolo e sessioni/refresh coperti da bUnit | A-I, A-W, M |
+| Autenticazione e profilo | `/login`, `/account`; endpoint auth | Login, refresh, logout, profilo | Creazione utenti (`POST /api/users`), creazione asset, audit, pagina `/users` | Login, logout, profilo, menu per ruolo e sessioni/refresh coperti da bUnit; `POST /api/users` `403` per ogni ruolo e `/users` negata coperti a integrazione, bUnit ed E2E Playwright | A-I, A-W, A-E, M |
 | Ticket | `/tickets`, `/tickets/new`, `/tickets/{id}`; `GET/POST /api/tickets`, `GET /api/tickets/{id}`, `PUT /api/tickets/{id}/assign`, `PUT /api/tickets/{id}/status`, `POST /api/tickets/{id}/comments` | Vedere tutta la coda; creare ticket; commentare i ticket non chiusi; assegnare a un Tecnico; cambiare stato con note quando richieste | Accedere all'audit (`403`); creare asset (`403`); assegnare a utenti non Tecnici (errore di dominio); modificare o commentare un ticket chiuso (`400` senza effetti collaterali) | Filtri singoli/combinati, ricerca case-insensitive, `assignedToMe`, assegnazione a utente inesistente/non Tecnico o ticket chiuso, note obbligatorie, lunghezza 2000, no-op, riaperture da `Resolved` e immutabilità `Closed` coperti a integrazione con assenza di effetti collaterali/audit; commento su ticket chiuso coperto per ruolo; filtri/reset, risposte fuori ordine, loading/empty/error, form assegnazione e note di risoluzione, ticket `Closed` di sola lettura coperti da bUnit; assegnazione e risoluzione con note coperti da E2E Playwright | A-U, A-I, A-W, A-E, M |
 | Allegati | `/api/tickets/{id}/attachments*` | Elencare e scaricare allegati di qualunque ticket; caricare su ticket non chiusi | Allegati su ticket chiuso (dominio), ticket inesistente (`404`) | Superficie completa coperta a integrazione: estensioni/MIME ammessi, campioni rifiutati, file vuoto, 10 MB esatti, 10 MB + 1, ticket chiuso con cleanup, `attachmentId` di altro ticket, file fisico mancante, autorizzazioni upload/list/download e cleanup dopo errore di persistenza | A-U, A-I, M |
 | Asset | `/assets`, `/assets/{id}`; `GET /api/assets`, `GET /api/assets/{id}`, `GET /api/assets/assignees`, `PUT /api/assets/{id}/assign`, `PUT /api/assets/{id}/unassign`, `PUT /api/assets/{id}/status` | Vedere tutto l'inventario; trovare e assegnare qualunque utente esistente (inclusi gli UtenteBase) tramite l'elenco dedicato; rimuovere assegnazione; cambiare stato tra Disponibile, In riparazione e Dismesso | Creare asset (`403`); impostare lo stato `Assigned` tramite endpoint stato (validazione); usare `GET /api/users` come directory completa | B-02 risolto e coperto; filtri/ricerca, visibilità, assegnazione/rimozione Admin e Tecnico, utente inesistente, transizioni consentite/rifiutate, asset dismesso e no-op senza audit coperti a integrazione; duplicati tag/seriale rifiutati con `400` e normalizzazione campi opzionali coperti; filtri/reset, risposte fuori ordine, form assegnazione/rimozione, stato senza `Assigned`, asset `Retired` di sola lettura coperti da bUnit; assegnazione di un asset a un UtenteBase tramite elenco dedicato coperta da E2E Playwright | A-I, A-U, A-W, A-E, M |
-| Utenti | `GET /api/users` | Vedere solo i Tecnici, anche con filtro `role`; nessun accesso a directory completa | `role=Admin` e `role=UtenteBase` restituiscono elenco vuoto; `UtenteBase` non può accedere | Restrizione coperta a integrazione; il flusso asset usa l'endpoint dedicato `GET /api/assets/assignees`; non esiste pagina frontend dedicata | A-I |
+| Utenti | `GET/POST /api/users`; route `/users` | Vedere solo i Tecnici, anche con filtro `role`; nessun accesso a directory completa | `POST /api/users` `403` per ogni ruolo; `role=Admin` e `role=UtenteBase` restituiscono elenco vuoto; pagina `/users` "Accesso negato" | Restrizione coperta a integrazione per directory e creazione; route negata coperta da bUnit ed E2E Playwright; il flusso asset usa l'endpoint dedicato `GET /api/assets/assignees` | A-I, A-W, A-E |
 | Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Vedere KPI e ticket aperti più vecchi; pulsante Aggiorna | `inactiveDays` fuori dall'intervallo 1..3650 (`400`) | Ruoli, KPI, esclusione `Resolved`/`Closed` dove previsto, finestra 24 ore, soglia `inactiveDays` e validazione coperti a integrazione; validatore coperto a unità; loading/empty/error, KPI e aggiornamento coperti da bUnit; dashboard con KPI e aggiornamento coperta da E2E Playwright | A-I, A-U, A-W, A-E, M |
 | Audit | `/audit`; `GET /api/audit` | Nessuna | Pagina "Accesso negato"; API `403` | Accesso negato alla route coperto da bUnit e da E2E Playwright | A-I, A-W, A-E, M |
 | Worker | Nessuna route | Subisce/beneficia delle operazioni del Worker sui ticket | — | Stesse regole del Worker coperte a unità per cutoff, esclusione `Closed` e note automatiche | A-U, M |
@@ -240,11 +264,11 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
-| Autenticazione e profilo | `/login`, `/account`; endpoint auth | Login, refresh, logout, profilo; creare utenti con ruolo elevato tramite `POST /api/auth/register` | — | Non esiste una gestione utenti Admin dedicata: per creare Tecnici/Admin senza Swagger non c'è una pagina frontend; `/api/auth/register` restituisce e persiste token per il nuovo utente | A-I (parziale), M |
+| Autenticazione e profilo | `/login`, `/account`, `/users`; endpoint auth | Login, refresh, logout, profilo; creare UtenteBase/Tecnico/Admin da `/users` o `POST /api/users` senza ricevere token per il nuovo utente | — | La creazione amministrativa è un comando dedicato distinto dalla registrazione pubblica: `201` con `UserDto` senza token/refresh token, email duplicata `400`, ruoli limitati a `Roles.All`, password mai loggata/restituita e campo svuotato dopo l'invio; nessun account demo persistente creato in produzione | A-U, A-I, A-W, A-E, M |
 | Ticket | Tutte le route/endpoint ticket, inclusi assegnazione e cambio stato | Tutte le operazioni del Tecnico, più visibilità completa sui ticket non chiusi | Commentare o modificare un ticket chiuso (`400` senza effetti collaterali) | Commento su ticket chiuso rifiutato dal dominio (B-01 risolto) e coperto a integrazione; filtri, note, transizioni, no-op, riaperture e verifica assenza di effetti collaterali/audit coperti a integrazione; dettaglio ticket `Closed` di sola lettura, form assegnazione e note di risoluzione coperti da bUnit | A-I, A-W, M |
 | Allegati | `/api/tickets/{id}/attachments*` | Elenco, upload e download su qualunque ticket non chiuso | Upload su ticket chiuso | Stessi casi limite del Tecnico coperti a integrazione con storage temporaneo isolato | A-U, A-I, M |
 | Asset | `/assets`, `/assets/new`, `/assets/{id}`; `GET/POST /api/assets`, `GET /api/assets/assignees`, `PUT /api/assets/{id}/assign`, `PUT /api/assets/{id}/unassign`, `PUT /api/assets/{id}/status` | Vedere tutto; creare asset; assegnare a qualunque utente; rimuovere assegnazione; cambiare stato; dropdown assegnatari da `/api/assets/assignees` con tutti gli utenti | Stato `Assigned` tramite endpoint stato (`400` di validazione) | Creazione Admin/non Admin, normalizzazione campi opzionali, duplicati tag/seriale con `400` senza persistenza, `PurchaseDate` oggi/futura con clock applicativo, filtri/ricerca, transizioni complete, asset dismesso e no-op senza audit coperti a integrazione e unità; indici univoci PostgreSQL mantenuti; creazione con errori per campo/doppio submit, filtri/reset, risposte fuori ordine, form assegnazione e asset `Retired` coperti da bUnit; creazione asset e controlli riservati coperti da E2E Playwright | A-I, A-U, A-W, A-E, M |
-| Utenti | `GET /api/users`, `GET /api/assets/assignees` | Elenco completo e filtro `role` su `/api/users`; usato dalla pagina Audit per il filtro attore; `/api/assets/assignees` per il form asset | Nessuna | Non esiste pagina `/users` o `/admin/users`; manca creazione amministrativa senza token; l'endpoint assegnatari restituisce solo `id`, `fullName`, `email` | A-I, M (indiretto) |
+| Utenti | `/users`; `GET/POST /api/users`, `GET /api/assets/assignees` | Elenco completo con filtro `role` su `/api/users` e pagina `/users`; creazione di UtenteBase, Tecnico o Admin da `/users` o `POST /api/users` senza token; `/api/assets/assignees` per il form asset | Modifica ruoli, cancellazione e reset password non disponibili in questo step; ruoli fuori da `Roles.All` e input non validi rifiutati con `400` | `GET /api/users` usato da Audit e directory ticket/asset; creazione per ogni ruolo con assenza di token/refresh token persistiti, duplicati, input non validi, `403` per non Admin e regressione directory coperti a integrazione; pagina con elenco/filtro/form, errori, doppio submit e svuotamento password coperta da bUnit; scenario Admin crea Tecnico e nuovo account accede coperto da E2E Playwright; l'endpoint assegnatari resta minimale (`id`, `fullName`, `email`) | A-U, A-I, A-W, A-E, M |
 | Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Vedere KPI e ticket aperti più vecchi | `inactiveDays` fuori dall'intervallo 1..3650 (`400`) | Ruoli, KPI, esclusioni, finestre temporali e validazione coperti a integrazione; validatore coperto a unità; pagina, KPI, loading/empty/error e aggiornamento coperti da bUnit | A-I, A-U, A-W, M |
 | Audit | `/audit`; `GET /api/audit` | Consultare eventi, filtrare per azione/risorsa/attore/ID/data, paginare 10/25/50/100 | Modificare o cancellare eventi (non esistono endpoint; `DbContext` rifiuta update/delete); pagine/dimensioni/date non valide (`400`) | Filtri combinati, intervallo date inclusivo, pagina oltre l'ultima, pagina `int.MaxValue` senza overflow, limiti `pageSize` 1/100 e 0/101, assenza di segreti e testo libero (inclusi asset e metadati allegato con soli `attachmentId`/`contentType`/`sizeBytes`) coperti a integrazione; validatore coperto a unità; filtri/reset, validazione filtri, paginazione, loading/empty/error e accesso negato alla route coperti da bUnit; consultazione, filtro per azione/risorsa, paginazione e assenza di controlli di modifica coperti da E2E Playwright | A-I, A-U, A-W, A-E, M |
 | Worker | Nessuna route | Configurazione tramite `Worker:*`; osserva gli eventi di audit con attore di sistema (standalone) o nullo (hosted API) | — | Il controllo live dei log Render resta un caveat esterno; in locale `--run-once` riuscito; confini Worker coperti a unità | A-U, M |
@@ -393,15 +417,15 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   `fix(tickets): preserve resolution notes on auto close` e
   `fix(worker): encode user content in summary html`; il refactor è
   `refactor(worker): make run-once and loop execution testable`.
-- **Ancora aperti:** gestione utenti Admin dedicata (B-05; la pagina pubblica `/register`
-  è ora risolta), conferma esterna dei log Worker su Render. La suite E2E Playwright copre i
+- **Ancora aperti:** conferma esterna dei log Worker su Render. La suite E2E Playwright copre i
   flussi browser principali ed è eseguita automaticamente in CI nel job dedicato con
   PostgreSQL 18 e Chromium; localmente resta opt-in. Lo stato "una volta al
   giorno" del Worker è in memoria e quindi per processo: un restart può ripetere l'invio;
   la persistenza dello scheduler resta una scelta futura separata e non è stata introdotta
-  alcuna tabella di stato Worker.
+  alcuna tabella di stato Worker. La gestione utenti Admin (B-05) è stata completata nel
+  commit `feat(users): add admin user management`.
 
-### B-05 - Funzionalità mancanti per usare tutto dal frontend (priorità media) - PARZIALMENTE RISOLTO
+### B-05 - Funzionalità mancanti per usare tutto dal frontend (priorità media) - RISOLTO
 
 - **Registrazione pubblica (RISOLTA):** l'endpoint `POST /api/auth/register` esisteva già,
   ma mancava la pagina `/register`. Ora un visitatore anonimo può registrarsi da
@@ -413,10 +437,19 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   demo è disabilitato: un visitatore può quindi creare autonomamente un `UtenteBase`, mentre
   l'Admin resta quello bootstrap. Copertura: test bUnit del form e del servizio, test di
   integrazione del payload pubblico e scenario E2E completo.
-- **Gestione utenti Admin (ANCORA APERTA):** non esiste una pagina dedicata né un comando
-  amministrativo dedicato per creare UtenteBase/Tecnico/Admin senza restituire token.
-  L'unica via attuale è chiamare `/api/auth/register` con un token Admin (ad esempio da
-  Swagger), che però restituisce e persiste una sessione per il nuovo utente.
+- **Gestione utenti Admin (RISOLTA):** il commit `feat(users): add admin user management`
+  aggiunge `CreateUserCommand` (distinto da `RegisterUserCommand`) e l'endpoint
+  `POST /api/users` riservato agli Admin, con ruolo ricontrollato nell'handler. Il comando
+  condivide con la registrazione pubblica solo l'implementazione Identity di creazione
+  utente e non restituisce né persiste token/refresh token per il nuovo utente; accetta
+  solo ruoli di `Roles.All`, valida i campi, rifiuta email duplicate (`400` con
+  `errors.UserCreation`) e non introduce modifica ruoli, cancellazione o reset password.
+  La pagina `/users` (solo Admin) offre elenco con filtro per ruolo e form di creazione;
+  la password non viene mai mostrata negli errori o nei log e il campo viene svuotato dopo
+  l'invio. Copertura: test unitari su validator/handler, test bUnit della pagina e delle
+  route, test di integrazione per ogni ruolo creatore/creato con assenza di token e
+  refresh token persistiti, duplicati, input non validi e regressione delle directory
+  ticket/asset, più scenario E2E Admin che crea un Tecnico e accede con il nuovo account.
 
 ### B-06 - Download allegato cross-origin senza nome file originale (priorità media) - RISOLTO
 
@@ -440,8 +473,12 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   Console e uscita 0; il ciclo live su Render resta da confermare nei log esterni.
 - Controlli visuali manuali e smoke browser live: i flussi browser principali sono ora
   coperti dalla suite E2E Playwright locale (anonimo, registrazione pubblica, UtenteBase,
-  Tecnico, Admin, logout, viewport mobile, errori API). Restano manuali la revisione visiva
-  e lo smoke del deploy pubblico.
+  Tecnico, Admin, gestione utenti Admin, logout, viewport mobile, errori API). Restano
+  manuali la revisione visiva e lo smoke del deploy pubblico.
+- Smoke test locale della gestione utenti Admin: 29 controlli API superati, inclusi
+  Swagger, creazione per ogni ruolo senza token, login dei nuovi account, duplicati, input
+  non valido, autorizzazioni e regressione delle directory; lo screenshot della pagina
+  `/users` è in `docs/web-users.png`.
 
 I test frontend bUnit coprono automaticamente componenti, sessione, servizi e routing per
 ruolo; la suite E2E Playwright copre i flussi browser end-to-end. I confini di

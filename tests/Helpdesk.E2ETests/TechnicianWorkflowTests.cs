@@ -103,7 +103,12 @@ public sealed class TechnicianWorkflowTests(E2EEnvironmentFixture fixture)
 
             await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Audit", Exact = true }))
                 .ToHaveCountAsync(0);
+            await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Utenti", Exact = true }))
+                .ToHaveCountAsync(0);
             await page.GotoAsync("/audit");
+            await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accesso negato", Level = 1 }))
+                .ToBeVisibleAsync();
+            await page.GotoAsync("/users");
             await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accesso negato", Level = 1 }))
                 .ToBeVisibleAsync();
             await page.GotoAsync("/assets/new");

@@ -36,6 +36,8 @@ public sealed class AdminWorkflowTests(E2EEnvironmentFixture fixture)
                 .ToBeVisibleAsync();
             await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Audit", Exact = true }))
                 .ToBeVisibleAsync();
+            await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Utenti", Exact = true }))
+                .ToBeVisibleAsync();
 
             await page.GotoAsync("/assets");
             await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Asset", Level = 1 }))

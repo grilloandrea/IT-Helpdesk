@@ -225,6 +225,46 @@ public sealed class HelpdeskApiClientTests
     }
 
     [Fact]
+    public async Task CreateUserAsync_PostsAdminPayloadAndReturnsCreatedUser()
+    {
+        var harness = new WebServiceHarness();
+        harness.SetStoredSession(TestData.Session(TestData.AdminProfile(), accessToken: "admin-token"));
+        var created = new UserSummary(
+            TestData.TechnicianId,
+            "nuovo@example.com",
+            "Nuovo",
+            "Tecnico",
+            "QA",
+            [AppRoles.Technician]);
+        harness.Http.Handler = (request, _) =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("api/users", request.ApiPath());
+            Assert.Equal("Bearer admin-token", request.Headers.Authorization?.ToString());
+            return Task.FromResult(TestResponses.Json(HttpStatusCode.Created, created));
+        };
+
+        var result = await harness.HelpdeskApiClient.CreateUserAsync(new CreateUserRequest(
+            "nuovo@example.com",
+            "Nuova123!",
+            "Nuovo",
+            "Tecnico",
+            "QA",
+            AppRoles.Technician));
+
+        Assert.Equal(created.Id, result.Id);
+        Assert.Equal(created.Email, result.Email);
+        Assert.Equal([AppRoles.Technician], result.Roles);
+        var request = Assert.Single(harness.Http.Requests);
+        var body = request.Body;
+        Assert.NotNull(body);
+        using var document = JsonDocument.Parse(body);
+        Assert.Equal("nuovo@example.com", document.RootElement.GetProperty("email").GetString());
+        Assert.Equal("Nuova123!", document.RootElement.GetProperty("password").GetString());
+        Assert.Equal("Tecnico", document.RootElement.GetProperty("role").GetString());
+    }
+
+    [Fact]
     public async Task GetAuditEventsAsync_SerializesNumericFiltersAndPaging()
     {
         var harness = new WebServiceHarness();

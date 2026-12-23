@@ -30,10 +30,41 @@ public sealed class IdentityService(
 
     public async Task<AuthResult> RegisterAsync(RegisterUserRequest request, CancellationToken cancellationToken = default)
     {
+        var outcome = await CreateUserInternalAsync(
+            new CreateUserRequest(
+                request.Email,
+                request.Password,
+                request.FirstName,
+                request.LastName,
+                request.Department,
+                request.Role));
+
+        if (!outcome.Succeeded || outcome.User is null)
+        {
+            return AuthResult.Failure(outcome.Errors.ToArray());
+        }
+
+        return await CreateAuthResultAsync(outcome.User, cancellationToken);
+    }
+
+    public async Task<CreateUserResult> CreateUserAsync(CreateUserRequest request, CancellationToken cancellationToken = default)
+    {
+        var outcome = await CreateUserInternalAsync(request);
+        if (!outcome.Succeeded || outcome.User is null)
+        {
+            return CreateUserResult.Failure(outcome.Errors.ToArray());
+        }
+
+        var info = await ToUserInfoAsync(outcome.User);
+        return CreateUserResult.Success(info);
+    }
+
+    private async Task<UserCreationOutcome> CreateUserInternalAsync(CreateUserRequest request)
+    {
         var existing = await userManager.FindByEmailAsync(request.Email);
         if (existing is not null)
         {
-            return AuthResult.Failure("Esiste già un utente con questa email.");
+            return UserCreationOutcome.Failure("Esiste già un utente con questa email.");
         }
 
         var user = new ApplicationUser
@@ -50,7 +81,7 @@ public sealed class IdentityService(
         var createResult = await userManager.CreateAsync(user, request.Password);
         if (!createResult.Succeeded)
         {
-            return AuthResult.Failure(createResult.Errors.Select(e => e.Description).ToArray());
+            return UserCreationOutcome.Failure(createResult.Errors.Select(e => e.Description).ToArray());
         }
 
         if (!await roleManager.RoleExistsAsync(request.Role))
@@ -61,10 +92,10 @@ public sealed class IdentityService(
         var roleResult = await userManager.AddToRoleAsync(user, request.Role);
         if (!roleResult.Succeeded)
         {
-            return AuthResult.Failure(roleResult.Errors.Select(e => e.Description).ToArray());
+            return UserCreationOutcome.Failure(roleResult.Errors.Select(e => e.Description).ToArray());
         }
 
-        return await CreateAuthResultAsync(user, cancellationToken);
+        return UserCreationOutcome.Success(user);
     }
 
     public async Task<AuthResult> LoginAsync(string email, string password, CancellationToken cancellationToken = default)
@@ -284,4 +315,16 @@ public sealed class IdentityService(
         string Token,
         string TokenHash,
         DateTimeOffset ExpiresAtUtc);
+
+    private sealed record UserCreationOutcome(
+        bool Succeeded,
+        IReadOnlyList<string> Errors,
+        ApplicationUser? User)
+    {
+        public static UserCreationOutcome Success(ApplicationUser user)
+            => new(true, [], user);
+
+        public static UserCreationOutcome Failure(params string[] errors)
+            => new(false, errors, null);
+    }
 }

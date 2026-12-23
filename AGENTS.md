@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, registrazione pubblica UtenteBase, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + test E2E browser Playwright + CI GitHub Actions con job separati per build/unitari, format, integrazione PostgreSQL 18 ed E2E Playwright.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, registrazione pubblica UtenteBase, gestione utenti Admin, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + test E2E browser Playwright + CI GitHub Actions con job separati per build/unitari, format, integrazione PostgreSQL 18 ed E2E Playwright.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -225,6 +225,7 @@ src/
 │   ├── <Area>/Queries/<Nome>/           # query + handler
 │   ├── <Area>/Dtos/                     # DTO di risposta (record)
 │   ├── <Area>/*Mapping.cs               # mapping entità → DTO
+│   ├── Auth/                            # registrazione pubblica, creazione utenti Admin, login, refresh, logout, directory
 │   ├── Audit/                           # DTO, mapping e query Admin dell'audit
 │   ├── Common/Audit/                    # AuditTrail, AuditMetadata
 │   ├── Common/Behaviors/                # ValidationBehavior (MediatR)
@@ -262,10 +263,10 @@ src/
     ├── Program.cs                       # HttpClient, DI auth, ApiBaseUrl assoluto o same-origin
     ├── App.razor                        # inizializzazione sessione + routing autorizzato
     ├── Layout/                          # MainLayout, NavMenu, LoginDisplay
-    ├── Pages/                           # Home, Login, Register, Account, Ticket*, Asset*, Dashboard, Audit
+    ├── Pages/                           # Home, Login, Register, Account, Ticket*, Asset*, Dashboard, Audit, Users
     ├── Shared/                          # loading, messaggi, badge ticket/asset, StatCard, errori
     ├── Services/                        # TokenStore, AuthService, AuthApiClient, HelpdeskApiClient, LocalReturnUrl
-    ├── Models/                          # contratti API, modelli di presentazione e form auth
+    ├── Models/                          # contratti API, modelli di presentazione e form auth/utenti
     └── wwwroot/appsettings.json         # ApiBaseUrl (unica configurazione)
 
 Dockerfile                               # build Render: API + Worker in-process + Blazor statico
@@ -509,6 +510,14 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - Login e registrazione restituiscono access token, refresh token e relative scadenze.
   L'email è limitata a 256 caratteri e i campi anagrafici a 100; gli errori di validazione
   sono `400 Bad Request` con `errors` per campo.
+- `POST /api/users` è riservato agli Admin (`[Authorize(Roles = Roles.Admin)]`, ruolo
+  ricontrollato nell'handler): crea un utente con ruolo `UtenteBase`, `Tecnico` o `Admin`
+  (solo valori di `Roles.All`), valida email/password/campi con FluentValidation, rifiuta
+  email duplicate con `400 Bad Request` (`errors.UserCreation`) e non restituisce né
+  persiste token o refresh token per il nuovo utente. `CreateUserCommand` è distinto da
+  `RegisterUserCommand`; entrambi condividono l'implementazione Identity di creazione
+  utente, ma solo la registrazione pubblica genera una sessione. Il comando non modifica
+  ruoli, non cancella utenti e non esegue reset password.
 - `POST /api/auth/refresh` è anonimo, ruota il refresh token e rifiuta token scaduti,
   revocati o già usati. La rotazione è atomica anche con richieste concorrenti sullo
   stesso token.
@@ -519,7 +528,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - `GET /api/assets/assignees` è riservato ad Admin e Tecnico, ricontrolla il ruolo
   nell'handler e restituisce solo `id`, `fullName` ed `email` di tutti gli utenti che
   `AssignAssetCommand` accetta. `GET /api/users` resta una directory separata: l'Admin
-  vede tutti, il Tecnico solo i Tecnici, anche con filtro `role`.
+  vede tutti, il Tecnico solo i Tecnici, anche con filtro `role`; gli utenti creati da un
+  Admin compaiono nelle directory ticket (`GET /api/users?role=Tecnico`) e asset
+  (`GET /api/assets/assignees`) secondo queste stesse regole.
 - `GET /api/audit` è riservato agli Admin, con filtri `action`, `resourceType`,
   `actorUserId`, `resourceId`, `fromUtc`, `toUtc` e paginazione `page`/`pageSize`
   (default 50, massimo 100). Una pagina oltre l'ultima restituisce una lista vuota;
@@ -550,6 +561,7 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   - `/tickets`, `/tickets/new`, `/tickets/{id}`;
   - `/assets`, `/assets/new` (solo Admin), `/assets/{id}`;
   - `/dashboard` (Admin/Tecnico);
+  - `/users` (solo Admin, elenco/filtro e creazione utenti);
   - `/audit` (solo Admin, con filtri e paginazione).
 - `Program.cs` configura un `HttpClient` con `ApiBaseUrl` letto da
   `wwwroot/appsettings.json`. Sono supportati sia un URL assoluto (`http://localhost:5253`)
@@ -559,10 +571,17 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - `AuthApiClient` gestisce login, registrazione, refresh e logout; `HelpdeskApiClient`
   centralizza le chiamate autenticate, aggiunge il bearer, ritenta una volta dopo un
   refresh riuscito e traduce i `ProblemDetails` in `ApiException` con stato e errori per
-  campo.
+  campo. Espone anche `GetUsersAsync`/`CreateUserAsync` per la pagina `/users`.
 - La pagina pubblica `/register` raccoglie email, password, nome, cognome e reparto e non
   espone alcun campo ruolo: il payload inviato contiene solo quei cinque campi e il server
   crea esclusivamente un `UtenteBase`, rifiutando i ruoli elevati richiesti da anonimi.
+- La pagina `/users` è visibile solo agli Admin (voce menu dedicata e route protetta) e
+  permette elenco con filtro server-side per ruolo e creazione di `UtenteBase`, `Tecnico`
+  o `Admin` tramite `POST /api/users`. Mostra errori FluentValidation per campo, messaggio
+  dedicato per email duplicata e `401`/rete/timeout; impedisce il doppio submit. La
+  password non viene mai mostrata negli errori, non viene registrata nei log, non viene
+  restituita dall'API e il campo viene svuotato dopo ogni invio. Il client non salva alcun
+  token del nuovo utente e non espone modifica ruoli, cancellazione o reset password.
 - `AuthService.RegisterAsync` riusa il completamento sessione del login: salva la
   sessione, recupera `/api/auth/me`, aggiorna `AuthenticationState` e restituisce il
   profilo. Se il recupero del profilo fallisce (`401`, errore API, rete o timeout) la
@@ -620,9 +639,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   scadenza con redirect a `/login?expired=true`.
 - CORS: la policy `Frontend` in `Program.cs` usa `Cors:AllowedOrigins`; default
   `http://localhost:5254`. Swagger e client non browser non richiedono CORS.
-- I form di creazione ticket, creazione asset e registrazione impediscono il doppio submit
-  mentre la richiesta è in corso; i controlli client restano di presentazione e il server
-  rivalida tutto.
+- I form di creazione ticket, creazione asset, creazione utenti e registrazione impediscono
+  il doppio submit mentre la richiesta è in corso; i controlli client restano di
+  presentazione e il server rivalida tutto.
 - Convenzioni: componenti in `Pages/`, `Layout/`, `Shared/`; servizi auth e client API in
   `Services/`; contratti API e modelli di presentazione in `Models/`. Niente logica di
   dominio nel client.
@@ -632,6 +651,8 @@ Autorizzazione:
 | Area | Regola |
 |---|---|
 | Registrazione | Anonima, crea solo `UtenteBase` |
+| Creazione utenti | `POST /api/users` solo Admin, ruolo ricontrollato nell'handler; crea `UtenteBase`/`Tecnico`/`Admin` senza token |
+| Pagina utenti | `/users` solo Admin; elenco/filtro e form di creazione, nessuna modifica ruoli/cancellazione/reset password |
 | Refresh / Logout | Anonimi, autenticati dal refresh token opaco |
 | Ruoli elevati | Solo un Admin autenticato può crearli |
 | Ticket | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
@@ -712,21 +733,23 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 
 - **Automatiche a ogni push/PR verso `main` (`.github/workflows/ci.yml`):**
   - job **Build & unit tests**: restore, build Release di `ITHelpdesk.sln` con
-    `--warnaserror`, poi test della soluzione (**188 unitari + 129 frontend bUnit**);
+    `--warnaserror`, poi test della soluzione (**212 unitari + 143 frontend bUnit**);
   - job **Format check**: `dotnet format --verify-no-changes` su `ITHelpdesk.sln`,
     `Helpdesk.IntegrationTests.csproj` e `Helpdesk.E2ETests.csproj`;
   - job **Integration tests (PostgreSQL 18)**: service container `postgres:18` con health
     check `pg_isready`, database dedicato `helpdesk_integration`, credenziali effimere del
-    job e **117 test di integrazione**;
+    job e **133 test di integrazione**;
   - job **E2E tests (Playwright)**: service container `postgres:18` con health check,
     database `helpdesk_integration`, credenziali effimere del job, Chromium con dipendenze
-    di sistema e **10 test E2E**; trace e screenshot vengono caricati come artefatto solo in
+    di sistema e **11 test E2E**; trace e screenshot vengono caricati come artefatto solo in
     caso di fallimento, dopo la rimozione di token e credenziali.
 - **Manuali / non eseguiti a ogni push:**
   - smoke test live contro il deploy Render/Neon (`deploy/smoke-test.ps1`);
   - conferma del ciclo Worker nei log Render (serve accesso al pannello o alle API Render);
   - smoke test locale `--run-once` del Worker contro database reale;
   - smoke test locale della registrazione pubblica (14 controlli API) e del frontend;
+  - smoke test locale della gestione utenti Admin (29 controlli API, incluso Swagger) e del
+    frontend;
   - revisione visiva e rigenerazione degli screenshot;
   - workflow separato `worker-heartbeat.yml`, eseguito solo su schedule o
     `workflow_dispatch`.
@@ -751,9 +774,13 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   esecuzione nella stessa giornata del processo, giorno successivo, errore SMTP con retry
   al ciclo successivo, encoding HTML di titolo e nome assegnatario, log senza segreti né
   contenuto utente, comportamento di `--run-once` e gestione dell'errore nel loop.
-- Esegui sempre l'intera suite unitaria: attualmente 188 test, tutti verdi in Debug e Release.
+- I test unitari coprono anche il comando Admin di creazione utenti: validazione di
+  email/password/campi e ruoli limitati a `Roles.All`, autorizzazione Admin con rifiuto
+  `ForbiddenAccessException` per Tecnico/UtenteBase, assenza di chiamate Identity per non
+  Admin e nessun uso di `RegisterAsync`.
+- Esegui sempre l'intera suite unitaria: attualmente 212 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release con `--warnaserror` e test di `ITHelpdesk.sln`
-  (188 unitari + 129 frontend bUnit) su push/PR verso `main` nel job **Build & unit tests**.
+  (212 unitari + 143 frontend bUnit) su push/PR verso `main` nel job **Build & unit tests**.
   Il `--warnaserror` è applicato a `dotnet build`; il restore dopo l'aggiornamento di
   `Microsoft.Bcl.Cryptography` alla 10.0.16 non produce più l'avviso NU1903.
 
@@ -773,7 +800,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   ruolo, ticket `Closed` e asset `Retired`, note di risoluzione e form di assegnazione.
 - I test non duplicano le regole di dominio nel client e non richiedono browser, rete,
   database o file system. Esegui `dotnet test ITHelpdesk.sln -c Release`: la suite
-  comprende **188 test unitari + 129 test frontend bUnit**. I test frontend sono automatici
+  comprende **212 test unitari + 143 test frontend bUnit**. I test frontend sono automatici
   in CI nel job **Build & unit tests** tramite `ITHelpdesk.sln`.
 - La suite bUnit copre anche la registrazione pubblica: validazione client, payload senza
   campo `role`, salvataggio sessione e recupero profilo, `returnUrl` locali e valori
@@ -781,6 +808,11 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   `401`, rete non disponibile, fallimento del recupero profilo con pulizia della sessione,
   doppio submit, redirect di un utente già autenticato e collegamenti bidirezionali con il
   login.
+- La suite bUnit copre la pagina `/users` Admin: elenco con ruoli, stati
+  loading/empty/error, filtro per ruolo e reset, validazione client, payload di creazione,
+  errori per campo, email duplicata, doppio submit, svuotamento della password dopo l'invio,
+  assenza di token/sessione del nuovo utente e accesso negato alla route per Tecnico e
+  UtenteBase.
 
 ### Test di integrazione
 
@@ -794,7 +826,11 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   ruoli elevati, ruolo sconosciuto, campi ai limiti, email oltre 256 caratteri, access
   token scaduto/non valido, refresh concorrente con lo stesso token, logout ripetuto e
   indipendenza dei dispositivi), rotazione/scadenza/revoca dei refresh token, visibilità
-  ticket/asset per ruolo, elenco utenti e filtro `role` per Admin/Tecnico, assegnatari
+  ticket/asset per ruolo, creazione amministrativa utenti (`POST /api/users` per ogni ruolo
+  creato da Admin con risposta senza token e senza refresh token persistiti, Tecnico e
+  UtenteBase `403` su ogni ruolo, anonimo `401`, email duplicata, ruolo sconosciuto, campi
+  vuoti/fuori limite e regressione delle directory ticket/asset), elenco utenti e filtro
+  `role` per Admin/Tecnico, assegnatari
   asset (`GET /api/assets/assignees`: Tecnico trova e assegna un UtenteBase, Admin,
   UtenteBase `403`, anonimo `401`, soli campi minimi), flusso ticket, filtri singoli e
   combinati, ricerca case-insensitive, `assignedToMe` per ruolo, assegnazione a utente
@@ -827,8 +863,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   credenziali effimere del job; la connection string non punta a database esterni e non
   contiene segreti reali. Il job **Format check** verifica anche la formattazione di questo
   progetto.
-- Stato attuale: **188 test unitari + 129 test frontend bUnit + 117 test di integrazione +
-  10 test E2E Playwright**, tutti verdi.
+- Stato attuale: **212 test unitari + 143 test frontend bUnit + 133 test di integrazione +
+  11 test E2E Playwright**, tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
   61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
   integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
@@ -837,8 +873,6 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   La matrice completa per ruolo, endpoint, route, casi limite e copertura è in
   `docs/user-flow-verification.md`.
 - Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
-  - manca una gestione utenti Admin dedicata senza restituire token (la pagina pubblica
-    `/register` è ora disponibile e crea solo `UtenteBase`);
   - lo stato "una volta al giorno" del Worker è per processo: un restart può ripetere
     l'invio e la persistenza dello scheduler resta una scelta futura separata;
   - il ciclo del Worker live su Render non è confermato nei log perché non c'è accesso al
@@ -852,6 +886,15 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   `GET /api/assets/assignees`, query CQRS `GetAssetAssigneesQuery` e DTO minimale; la
   protezione di `GET /api/users` è rimasta invariata e `TicketDetail`/`Audit` usano ancora
   i rispettivi endpoint.
+  La gestione utenti Admin (B-05) è stata completata nel commit
+  `feat(users): add admin user management`: `CreateUserCommand` è distinto da
+  `RegisterUserCommand` e condivide con la registrazione pubblica solo l'implementazione
+  Identity di creazione utente; `POST /api/users` è riservato agli Admin, accetta solo ruoli
+  di `Roles.All`, gestisce email duplicate e input non validi e non restituisce né persiste
+  token/refresh token per il nuovo utente. La pagina `/users` (solo Admin) espone elenco con
+  filtro per ruolo e form di creazione; la password non viene loggata, restituita negli
+  errori o salvata nello stato oltre il necessario e il campo viene svuotato dopo l'invio.
+  Non sono state introdotte modifica ruoli, cancellazione o reset password.
   Nel commit `test(api): cover auth ticket and attachment boundaries` sono stati aggiunti
   i test sui confini di autenticazione, ticket e allegati, con storage fake nei test
   unitari e directory temporanea isolata nei test di integrazione. Sono stati corretti due
@@ -944,14 +987,17 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   chromium`; l'artefatto `e2e-failure-artifacts` viene caricato solo con `if: failure()`.
   Il job **Format check** verifica anche la formattazione di questo progetto. La suite è
   stata eseguita tre volte consecutive senza flakiness in locale; localmente resta opt-in.
-- Scenari coperti (10 test): anonimo con deep link e ritorno dopo login; visitatore anonimo
+- Scenari coperti (11 test): anonimo con deep link e ritorno dopo login; visitatore anonimo
   che si registra dalla pagina pubblica, crea un ticket, esce e rientra con le nuove
   credenziali; UtenteBase che crea un ticket, commenta, carica/scarica un allegato
   verificandone nome e contenuto, non vede ticket altrui né azioni manageriali; Tecnico che
   assegna e risolve un ticket, usa la dashboard e assegna un asset a un UtenteBase; Admin
-  che crea un asset, consulta/filtra/pagina l'audit e verifica i controlli riservati;
-  logout con successivo blocco delle route protette; viewport mobile con menu e
-  navigazione; errore API `ProblemDetails` e errore di rete con recupero tramite retry.
+  che crea un asset, consulta/filtra/pagina l'audit e verifica i controlli riservati; Admin
+  che dalla pagina `/users` crea un nuovo Tecnico, verifica l'elenco e lo svuotamento della
+  password, esce e accede con il nuovo account verificando ruolo, dashboard e accesso
+  negato a `/users`; logout con successivo blocco delle route protette; viewport mobile con
+  menu e navigazione; errore API `ProblemDetails` e errore di rete con recupero tramite
+  retry.
 
 ---
 
@@ -1025,6 +1071,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Valida sempre l'input con FluentValidation e con le invarianti di dominio.
 - Non fidarti del client per ruoli, proprietario o stato: ricontrolla nell'handler.
 - La registrazione pubblica crea solo `UtenteBase`; i ruoli elevati richiedono un Admin.
+- La creazione amministrativa di utenti (`POST /api/users`, pagina `/users`) è riservata
+  agli Admin, accetta solo ruoli di `Roles.All` e non restituisce né persiste token per il
+  nuovo utente. La password non viene mai loggata, restituita o inclusa negli errori.
 - Se un segreto finisce in un commit, consideralo compromesso e ruotalo.
 
 ---
@@ -1058,8 +1107,9 @@ Prima di considerare concluso un task:
 - [ ] `dotnet format ITHelpdesk.sln --verify-no-changes` → pulito.
 - [ ] Se cambia lo schema: migrazione creata e applicata; seed ancora idempotente.
 - [ ] Se cambia l'API: Swagger aggiornato, `Helpdesk.Api.http` e README aggiornati.
-- [ ] Smoke test manuale: login, refresh, logout, registrazione pubblica e pagina protetta
-      del frontend; endpoint principale con JWT; `--run-once` del Worker quando toccato.
+- [ ] Smoke test manuale: login, refresh, logout, registrazione pubblica, gestione utenti
+      Admin e pagina protetta del frontend; endpoint principale con JWT; `--run-once` del
+      Worker quando toccato.
 - [ ] Nessun segreto, file generato o artefatto (`bin/`, `obj/`, `*.log`) nel commit.
 - [ ] Commit Conventional Commits, senza attribuzione AI, pushato su `origin/main`.
 - [ ] Working tree pulito.
@@ -1103,7 +1153,9 @@ Scelte obbligatorie di produzione:
 - `Database__ApplyMigrationsOnStartup=true` (una sola istanza Render);
 - `Database__SeedDemoData=false`: niente utenti, asset o ticket demo; un visitatore può
   creare autonomamente un account `UtenteBase` dalla pagina pubblica `/register`, mentre
-  l'Admin resta quello creato da `Database__BootstrapAdmin`;
+  l'Admin resta quello creato da `Database__BootstrapAdmin`. Gli utenti aggiuntivi
+  (UtenteBase, Tecnico o Admin) vanno creati on demand dall'Admin dalla pagina `/users` o
+  da `POST /api/users`; non vengono creati account demo o persistenti non necessari;
 - `Database__BootstrapAdmin__Email/Password`: unico Admin iniziale da variabili Render;
 - `Jwt__Key` generata da Render, almeno 32 caratteri; l'app rifiuta i valori di sviluppo;
 - `Worker__Enabled=true`, `Worker__RunOnStartup=true`, `Worker__SummaryHourUtc=7`;

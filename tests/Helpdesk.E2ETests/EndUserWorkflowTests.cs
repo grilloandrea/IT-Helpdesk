@@ -118,6 +118,11 @@ public sealed class EndUserWorkflowTests(E2EEnvironmentFixture fixture)
                 .ToHaveCountAsync(0);
             await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Audit", Exact = true }))
                 .ToHaveCountAsync(0);
+            await Expect(page.GetByRole(AriaRole.Link, new() { Name = "Utenti", Exact = true }))
+                .ToHaveCountAsync(0);
+            await page.GotoAsync("/users");
+            await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Accesso negato", Level = 1 }))
+                .ToBeVisibleAsync();
         });
     }
 }

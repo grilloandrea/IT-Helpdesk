@@ -9,6 +9,7 @@ namespace Helpdesk.Application.Common.Interfaces;
 public interface IIdentityService
 {
     Task<AuthResult> RegisterAsync(RegisterUserRequest request, CancellationToken cancellationToken = default);
+    Task<CreateUserResult> CreateUserAsync(CreateUserRequest request, CancellationToken cancellationToken = default);
     Task<AuthResult> LoginAsync(string email, string password, CancellationToken cancellationToken = default);
     Task<AuthResult> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default);
     Task<LogoutResult> LogoutAsync(string refreshToken, CancellationToken cancellationToken = default);
