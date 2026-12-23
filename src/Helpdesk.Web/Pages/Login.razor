@@ -89,9 +89,18 @@
     }
 
     private static string NormalizeReturnUrl(string? returnUrl)
-        => !string.IsNullOrWhiteSpace(returnUrl)
-            && returnUrl.StartsWith('/')
-            && !returnUrl.StartsWith("//", StringComparison.Ordinal)
-                ? returnUrl
-                : "/account";
+    {
+        if (string.IsNullOrWhiteSpace(returnUrl))
+        {
+            return "/account";
+        }
+
+        var trimmed = returnUrl.Trim();
+        var isLocal = trimmed.StartsWith('/')
+            && !trimmed.StartsWith("//", StringComparison.Ordinal)
+            && !trimmed.Contains('\\')
+            && !trimmed.Any(char.IsControl);
+
+        return isLocal ? trimmed : "/account";
+    }
 }
