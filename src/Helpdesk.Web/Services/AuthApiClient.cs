@@ -25,6 +25,28 @@ public sealed class AuthApiClient(HttpClient httpClient)
         return await response.Content.ReadFromJsonAsync<AuthResponse>(cancellationToken);
     }
 
+    public async Task<AuthResponse?> RegisterAsync(
+        RegisterRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await httpClient.PostAsJsonAsync(
+            "api/auth/register",
+            request,
+            cancellationToken);
+
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            return null;
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await ApiException.FromResponseAsync(response, cancellationToken);
+        }
+
+        return await response.Content.ReadFromJsonAsync<AuthResponse>(cancellationToken);
+    }
+
     public async Task<AuthResponse?> RefreshAsync(
         string refreshToken,
         CancellationToken cancellationToken = default)

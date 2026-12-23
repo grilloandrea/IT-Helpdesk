@@ -135,7 +135,9 @@ dotnet user-secrets list --project src/Helpdesk.Api
 
 Le migrazioni e il seed sono controllati da `Database:ApplyMigrationsOnStartup` e
 `Database:SeedDemoData` (default `true` in locale). In produzione il seed va disattivato e
-si usa `Database:BootstrapAdmin` per creare un solo Admin. In alternativa:
+si usa `Database:BootstrapAdmin` per creare un solo Admin. Con il seed demo disattivato non
+esistono utenti demo: un visitatore può registrarsi autonomamente dalla pagina pubblica
+`/register` e ottenere un account `UtenteBase`. In alternativa:
 
 ```powershell
 dotnet ef database update --project src/Helpdesk.Infrastructure
@@ -179,7 +181,7 @@ frontend, aggiorna la stessa voce. Swagger e i client non browser restano invari
 | Tecnico | `tecnico@helpdesk.local` | `Tecnico123!` |
 | Utente Base | `utente@helpdesk.local` | `Utente123!` |
 
-Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket in stati diversi, inclusi un ticket vecchio che il Worker chiuderà automaticamente.
+Nel seed sono presenti anche asset (laptop, monitor, docking station) e ticket in stati diversi, inclusi un ticket vecchio che il Worker chiuderà automaticamente. Questi account e dati esistono solo con il seed demo locale: in produzione `Database:SeedDemoData=false` e non viene creato alcun utente demo.
 
 ---
 
@@ -230,7 +232,7 @@ creato al primo avvio da variabili d'ambiente Render e la password non è nel re
 | `Jwt__Audience` | `Helpdesk.Client` |
 | `Cors__AllowedOrigins__0` | `https://it-helpdesk-portfolio-2026.onrender.com` |
 | `Database__ApplyMigrationsOnStartup` | `true` |
-| `Database__SeedDemoData` | `false` |
+| `Database__SeedDemoData` | `false`: nessun utente, asset o ticket demo; i visitatori possono registrarsi autonomamente come `UtenteBase` da `/register` |
 | `Database__BootstrapAdmin__Email` | `<admin-email>` |
 | `Database__BootstrapAdmin__Password` | `<password-admin>` |
 | `Worker__Enabled` | `true` |
@@ -275,15 +277,24 @@ Domain, Application o Infrastructure.
 
 ### Autenticazione e sessione
 
-- login con credenziali demo e recupero del profilo corrente da `/api/auth/me`;
+- login e registrazione pubblica da `/login` e `/register`, con collegamenti bidirezionali
+  e `returnUrl` locali sicuri (default `/account`);
+- la registrazione pubblica richiede email, password, nome, cognome e reparto, non espone
+  alcun campo ruolo e crea esclusivamente un `UtenteBase`; dopo la registrazione salva la
+  sessione, recupera `/api/auth/me` e aggiorna `AuthenticationState`. Errori FluentValidation
+  per campo, email duplicata, `401`, rete non disponibile e fallimento del recupero profilo
+  vengono gestiti senza lasciare una sessione parzialmente valida;
+- il form di registrazione ha uno stato di caricamento che impedisce il doppio submit; un
+  utente già autenticato che apre `/register` viene rediretto a `/account` come nel login;
 - logout con revoca del refresh token corrente;
 - refresh token ruotato a ogni rinnovo: quando l'API risponde `401`, il client prova un
   solo refresh, salva la nuova coppia e ripete la richiesta; richieste `401` concorrenti
   condividono un solo refresh. Se il refresh viene rifiutato la sessione viene cancellata e
   si torna al login; se fallisce per un errore di rete la sessione resta e la pagina mostra
   un errore con possibilità di riprovare, senza lasciare schermate vuote;
-- `returnUrl` del login accetta solo percorsi locali: URL esterni, protocol-relative (`//`)
-  e backslash vengono ignorati e si torna a `/account`;
+- `returnUrl` di login e registrazione accetta solo percorsi locali: URL esterni,
+  protocol-relative (`//`), backslash e caratteri di controllo vengono ignorati e si torna
+  a `/account`;
 - sessione scaduta con redirect a `/login?expired=true`;
 - menu e route protette per Admin, Tecnico e UtenteBase.
 
@@ -293,6 +304,8 @@ leggibili da JavaScript e quindi esposti a XSS: non vengono mai scritti nei log 
 mostrati nelle pagine. Per una produzione reale la raccomandazione è usare cookie
 HttpOnly/Secure/SameSite con un backend-for-frontend, soluzione non implementata in questo
 step.
+
+![Frontend: registrazione pubblica UtenteBase](docs/web-register.png)
 
 ### Area Ticket
 
@@ -383,6 +396,7 @@ Componenti e servizi principali:
 - `Services/HelpdeskApiClient.cs`: client tipizzato centralizzato con bearer token,
   retry dopo refresh e mapping dei `ProblemDetails` in `ApiException`;
 - `Pages/Tickets.razor`, `Pages/TicketCreate.razor`, `Pages/TicketDetail.razor`;
+- `Pages/Login.razor`, `Pages/Register.razor`, `Services/LocalReturnUrl.cs`;
 - `Pages/Assets.razor`, `Pages/AssetCreate.razor`, `Pages/AssetDetail.razor`;
 - `Pages/Dashboard.razor`, `Pages/Audit.razor`;
 - `Models/TicketModels.cs`, `AssetModels.cs`, `DashboardModels.cs`, `AuditModels.cs` e
@@ -470,7 +484,11 @@ Il refresh token è monouso: ogni chiamata a `/api/auth/refresh` revoca il token
 restituisce una nuova coppia. Il logout revoca soltanto il token inviato, quindi gli altri
 dispositivi restano autenticati. La durata si configura con `Jwt:RefreshTokenExpiryDays`
 (default 14 giorni). Email di registrazione e login sono validate e limitate a 256
-caratteri; i campi anagrafici accettano al massimo 100 caratteri.
+caratteri; i campi anagrafici accettano al massimo 100 caratteri. La registrazione pubblica
+anonima accetta solo email, password, nome, cognome e reparto e crea esclusivamente un
+`UtenteBase`: non espone alcun campo ruolo e i ruoli elevati restano riservati a un Admin
+autenticato. In produzione, con il seed demo disabilitato, `/register` è il modo con cui
+un visitatore può creare autonomamente il proprio account `UtenteBase`.
 
 ### Allegati ai ticket
 
@@ -688,8 +706,8 @@ dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
 La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
-prodotto **188 test unitari + 105 test frontend bUnit + 114 test di integrazione +
-9 test E2E Playwright** verdi, format pulito, smoke test API locale con **22 controlli
+prodotto **188 test unitari + 129 test frontend bUnit + 117 test di integrazione +
+10 test E2E Playwright** verdi, format pulito, smoke test API locale con **22 controlli
 superati**, Worker `--run-once` e frontend verificati su login, ticket, asset, dashboard e
 audit, più smoke test manuale del ticket chiuso in sola lettura (API `400` per proprietario,
 Tecnico e Admin, dettaglio frontend senza form di commento o allegato) e dei flussi
@@ -698,12 +716,16 @@ test dei flussi modificati asset, dashboard e audit ha superato **47 controlli**
 normalizzazione campi opzionali, duplicati tag/seriale, `PurchaseDate` futura,
 filtri/ricerca, assegnazione e transizioni, no-op senza audit, ruoli e `inactiveDays`
 dashboard, filtri combinati audit, pagina estrema senza overflow e assenza di testo libero
-nei metadati. La copertura dei confini Worker verifica auto-close, cutoff, esclusione
+nei metadati. Lo smoke test manuale della registrazione pubblica ha superato **14
+controlli**: registrazione senza campo ruolo, creazione del solo `UtenteBase`,
+`GET /api/auth/me`, creazione ticket, logout con refresh revocato, nuovo login, ticket
+visibile, email duplicata rifiutata, ruolo Admin rifiutato e `401` senza token. La
+copertura dei confini Worker verifica auto-close, cutoff, esclusione
 `Closed`, note automatiche preservate, audit di sistema, invio giornaliero, encoding HTML,
 retry su errore SMTP e comportamento di `--run-once`. La suite E2E Playwright copre i
-flussi browser per ruolo, deep link, logout, viewport mobile e stati di errore API; è stata
-eseguita tre volte consecutive senza flakiness in locale e viene eseguita anche dalla CI
-nel job dedicato.
+flussi browser per ruolo, la registrazione pubblica, deep link, logout, viewport mobile e
+stati di errore API; è stata eseguita tre volte consecutive senza flakiness in locale e
+viene eseguita anche dalla CI nel job dedicato.
 
 ### Pipeline GitHub Actions
 
@@ -712,10 +734,10 @@ quattro job separati su `ubuntu-latest`:
 
 | Job | Cosa esegue | Note |
 |---|---|---|
-| **Build & unit tests** | `dotnet restore`, `dotnet build` Release di `ITHelpdesk.sln` con `--warnaserror`, poi `dotnet test` della soluzione | 188 test unitari + 105 test frontend bUnit; `IntegrationTests` ed `E2ETests` restano fuori dalla soluzione e non richiedono PostgreSQL o browser in questo job |
+| **Build & unit tests** | `dotnet restore`, `dotnet build` Release di `ITHelpdesk.sln` con `--warnaserror`, poi `dotnet test` della soluzione | 188 test unitari + 129 test frontend bUnit; `IntegrationTests` ed `E2ETests` restano fuori dalla soluzione e non richiedono PostgreSQL o browser in questo job |
 | **Format check** | `dotnet format --verify-no-changes --no-restore` su `ITHelpdesk.sln`, `Helpdesk.IntegrationTests.csproj` e `Helpdesk.E2ETests.csproj` | Copre anche `Helpdesk.UnitTests` e `Helpdesk.WebTests` tramite la soluzione |
-| **Integration tests (PostgreSQL 18)** | Servizio `postgres:18` con health check `pg_isready`, database `helpdesk_integration`, credenziali effimere del job, poi build e test di `tests/Helpdesk.IntegrationTests` | 114 test HTTP/API su PostgreSQL reale; nessun database esterno o segreto reale |
-| **E2E tests (Playwright)** | Servizio `postgres:18` con health check, database `helpdesk_integration`, credenziali effimere del job, installazione di Chromium con dipendenze di sistema e test di `tests/Helpdesk.E2ETests` | 9 scenari browser; trace e screenshot vengono caricati come artefatto **solo in caso di fallimento**, con credenziali e token rimossi dal trace prima dell'upload |
+| **Integration tests (PostgreSQL 18)** | Servizio `postgres:18` con health check `pg_isready`, database `helpdesk_integration`, credenziali effimere del job, poi build e test di `tests/Helpdesk.IntegrationTests` | 117 test HTTP/API su PostgreSQL reale; nessun database esterno o segreto reale |
+| **E2E tests (Playwright)** | Servizio `postgres:18` con health check, database `helpdesk_integration`, credenziali effimere del job, installazione di Chromium con dipendenze di sistema e test di `tests/Helpdesk.E2ETests` | 10 scenari browser, inclusa la registrazione pubblica; trace e screenshot vengono caricati come artefatto **solo in caso di fallimento**, con credenziali e token rimossi dal trace prima dell'upload |
 
 La connection string della CI è costruita con valori effimeri del job
 (`Host=localhost;Port=5432;Database=helpdesk_integration;Username=helpdesk_ci;Password=helpdesk_ci_ephemeral`)
@@ -733,9 +755,9 @@ gira solo su schedule o `workflow_dispatch`.
 | Suite | Progetto | Test | Esecuzione automatica in CI | Cosa copre |
 |---|---|---:|---|---|
 | Unitari | `tests/Helpdesk.UnitTests` | 188 | Job **Build & unit tests** tramite `ITHelpdesk.sln` | Dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`, `AuditEvent`), validatori, handler con storage fake, transizioni asset, audit, provider email e Worker (`MaintenanceRunner`, `--run-once`, loop) |
-| Frontend bUnit | `tests/Helpdesk.WebTests` | 105 | Job **Build & unit tests** tramite `ITHelpdesk.sln` | Componenti Blazor, sessione e refresh, `returnUrl`, logout, routing per ruolo, form, filtri, stati loading/empty/error e accesso negato |
-| Integrazione | `tests/Helpdesk.IntegrationTests` | 114 | Job **Integration tests (PostgreSQL 18)** con service container e database `helpdesk_integration` | API HTTP completa su PostgreSQL 18: health, auth, refresh/logout, ticket, allegati, asset, dashboard, audit, CORS, autorizzazioni e casi limite |
-| E2E browser | `tests/Helpdesk.E2ETests` | 9 | Job **E2E tests (Playwright)** con service container PostgreSQL 18 e Chromium headless | Flussi browser per anonimo, UtenteBase, Tecnico e Admin, upload/download allegati, audit, logout e route protette, viewport mobile, errori API/rete con retry |
+| Frontend bUnit | `tests/Helpdesk.WebTests` | 129 | Job **Build & unit tests** tramite `ITHelpdesk.sln` | Componenti Blazor, sessione e refresh, login e registrazione pubblica, `returnUrl`, logout, routing per ruolo, form, filtri, stati loading/empty/error e accesso negato |
+| Integrazione | `tests/Helpdesk.IntegrationTests` | 117 | Job **Integration tests (PostgreSQL 18)** con service container e database `helpdesk_integration` | API HTTP completa su PostgreSQL 18: health, auth, registrazione pubblica, refresh/logout, ticket, allegati, asset, dashboard, audit, CORS, autorizzazioni e casi limite |
+| E2E browser | `tests/Helpdesk.E2ETests` | 10 | Job **E2E tests (Playwright)** con service container PostgreSQL 18 e Chromium headless | Flussi browser per anonimo, registrazione pubblica, UtenteBase, Tecnico e Admin, upload/download allegati, audit, logout e route protette, viewport mobile, errori API/rete con retry |
 | Formattazione | Soluzione + progetti di test fuori soluzione | — | Job **Format check** | `dotnet format --verify-no-changes` su `ITHelpdesk.sln`, `Helpdesk.IntegrationTests` e `Helpdesk.E2ETests` |
 
 Restano manuali: lo smoke test live contro il deploy Render/Neon
@@ -776,8 +798,8 @@ Il progetto `tests/Helpdesk.WebTests` è incluso in `ITHelpdesk.sln` e usa xUnit
 `FakeHttpMessageHandler`, JSInterop fake e autenticazione di test; non richiede browser,
 rete o database. Copre:
 
-- login, `returnUrl` locali e valori esterni/protocol-relative/backslash, logout, profilo,
-  menu per ruolo e accesso negato alle route;
+- login, registrazione pubblica, `returnUrl` locali e valori esterni/protocol-relative/backslash, logout, profilo, menu per ruolo e accesso negato alle route;
+- registrazione: payload senza campo `role`, salvataggio sessione e recupero `/api/auth/me`, errori FluentValidation per campo, email duplicata, `401`, rete non disponibile, fallimento del recupero profilo con pulizia della sessione, doppio submit, redirect da utente già autenticato e collegamenti bidirezionali con il login;
 - `TokenStore` e `TokenRefresher` con `sessionStorage` assente/corrotto/bloccato, access
   token scaduto, refresh riuscito/rifiutato, errore di rete durante il refresh, richieste
   `401` concorrenti con un solo refresh, un solo retry e assenza di token nei messaggi di
@@ -831,11 +853,14 @@ dotnet test tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj -c Release
 dotnet format tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj --verify-no-changes
 ```
 
-Scenari coperti (9 test, dati unici per esecuzione, selettori accessibili e attese
+Scenari coperti (10 test, dati unici per esecuzione, selettori accessibili e attese
 Playwright senza sleep arbitrari):
 
 - anonimo: deep link a `/tickets`, redirect al login con `returnUrl` e ritorno alla pagina
   richiesta dopo il login;
+- visitatore anonimo: dalla pagina di login apre `/register`, si registra come `UtenteBase`,
+  crea un ticket, esegue logout e rientra con le nuove credenziali verificando il proprio
+  ticket;
 - UtenteBase: creazione ticket, commento, upload/download di un allegato con verifica di
   nome file e contenuto, visibilità limitata ai propri ticket e assenza di azioni o route
   manageriali;
@@ -857,9 +882,11 @@ Neon.
 ### Test di integrazione
 
 I test di integrazione usano PostgreSQL reale, applicano le migrazioni EF Core e
-verificano l'API HTTP completa: health check, autenticazione, visibilità per ruolo,
-ticket, asset, dashboard, audit trail, autorizzazioni, paginazione, CORS e casi di errore.
-Non usano Docker, Testcontainers, InMemory o SQLite.
+verificano l'API HTTP completa: health check, autenticazione, registrazione pubblica
+(payload senza ruolo, creazione solo `UtenteBase`, ruolo elevato rifiutato, errori per
+campo, email duplicata), visibilità per ruolo, ticket, asset, dashboard, audit trail,
+autorizzazioni, paginazione, CORS e casi di errore. Non usano Docker, Testcontainers,
+InMemory o SQLite.
 
 Il progetto è volutamente fuori da `ITHelpdesk.sln`, così `dotnet test ITHelpdesk.sln`
 resta eseguibile senza un database locale; la CI lo esegue esplicitamente nel job
@@ -882,8 +909,8 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **188 test unitari + 105 test frontend bUnit + 114 test di integrazione +
-9 test E2E Playwright**, tutti verdi.
+Stato attuale: **188 test unitari + 129 test frontend bUnit + 117 test di integrazione +
+10 test E2E Playwright**, tutti verdi.
 
 ---
 
@@ -928,7 +955,8 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 
 ## Prossimi passi (idee per il portfolio)
 
-- Pagina pubblica `/register` e gestione utenti Admin dedicata senza restituire token.
+- Gestione utenti Admin dedicata senza restituire token (la pagina pubblica `/register`
+  esiste già e crea solo `UtenteBase`).
 - Storage oggetti gratuito per allegati persistenti e SMTP compatibile con il piano free.
 
 ---

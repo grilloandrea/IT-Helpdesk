@@ -1,0 +1,173 @@
+@page "/register"
+@attribute [AllowAnonymous]
+@inject AuthService AuthService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject NavigationManager Navigation
+
+<PageTitle>Registrati</PageTitle>
+
+<section class="auth-layout">
+    <div class="auth-card">
+        <span class="eyebrow">Nuovo account</span>
+        <h1>Registrati</h1>
+        <p class="muted">Crea un account UtenteBase per aprire e seguire i tuoi ticket.</p>
+
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="alert alert-error" role="alert">@_error</div>
+        }
+
+        <EditForm Model="_model" OnValidSubmit="SubmitAsync" FormName="register">
+            <DataAnnotationsValidator />
+
+            <div class="form-field">
+                <label for="register-email">Email</label>
+                <InputText id="register-email"
+                           @bind-Value="_model.Email"
+                           type="email"
+                           autocomplete="email"
+                           maxlength="256" />
+                <ValidationMessage For="() => _model.Email" />
+                <FieldErrors Errors="@ErrorsFor("Email")" />
+            </div>
+
+            <div class="form-field">
+                <label for="register-password">Password</label>
+                <InputText id="register-password"
+                           @bind-Value="_model.Password"
+                           type="password"
+                           autocomplete="new-password" />
+                <ValidationMessage For="() => _model.Password" />
+                <FieldErrors Errors="@ErrorsFor("Password")" />
+                <p class="form-hint">Almeno 8 caratteri, con maiuscole, minuscole, numeri e simboli.</p>
+            </div>
+
+            <div class="form-field">
+                <label for="register-first-name">Nome</label>
+                <InputText id="register-first-name"
+                           @bind-Value="_model.FirstName"
+                           autocomplete="given-name"
+                           maxlength="100" />
+                <ValidationMessage For="() => _model.FirstName" />
+                <FieldErrors Errors="@ErrorsFor("FirstName")" />
+            </div>
+
+            <div class="form-field">
+                <label for="register-last-name">Cognome</label>
+                <InputText id="register-last-name"
+                           @bind-Value="_model.LastName"
+                           autocomplete="family-name"
+                           maxlength="100" />
+                <ValidationMessage For="() => _model.LastName" />
+                <FieldErrors Errors="@ErrorsFor("LastName")" />
+            </div>
+
+            <div class="form-field">
+                <label for="register-department">Reparto</label>
+                <InputText id="register-department"
+                           @bind-Value="_model.Department"
+                           autocomplete="organization"
+                           maxlength="100" />
+                <ValidationMessage For="() => _model.Department" />
+                <FieldErrors Errors="@ErrorsFor("Department")" />
+            </div>
+
+            <p class="form-hint">
+                La registrazione pubblica crea esclusivamente un account UtenteBase. I ruoli
+                elevati sono assegnati solo da un Admin.
+            </p>
+
+            <button type="submit" class="btn btn-primary btn-block" disabled="@_loading">
+                @(_loading ? "Registrazione in corso..." : "Registrati")
+            </button>
+        </EditForm>
+
+        <p class="muted small">
+            Hai già un account? <a href="@LoginLink">Accedi</a>.
+        </p>
+    </div>
+</section>
+
+@code {
+    private static readonly IReadOnlyDictionary<string, string[]> NoFieldErrors =
+        new Dictionary<string, string[]>();
+
+    private static readonly HashSet<string> FormFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Email",
+        "Password",
+        "FirstName",
+        "LastName",
+        "Department"
+    };
+
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
+    private readonly RegisterModel _model = new();
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = NoFieldErrors;
+    private bool _loading;
+    private string? _error;
+
+    private string LoginLink => LocalReturnUrl.WithReturnUrl("/login", ReturnUrl);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true)
+        {
+            Navigation.NavigateTo("/account");
+        }
+    }
+
+    private IReadOnlyList<string> ErrorsFor(string field)
+        => _fieldErrors.TryGetValue(field, out var errors) ? errors : Array.Empty<string>();
+
+    private async Task SubmitAsync()
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        _loading = true;
+        _error = null;
+        _fieldErrors = NoFieldErrors;
+
+        try
+        {
+            var result = await AuthService.RegisterAsync(new RegisterRequest(
+                _model.Email.Trim(),
+                _model.Password,
+                _model.FirstName.Trim(),
+                _model.LastName.Trim(),
+                _model.Department.Trim()));
+
+            if (!result.Succeeded)
+            {
+                _fieldErrors = result.FieldErrors ?? NoFieldErrors;
+                _error = BuildError(result);
+                return;
+            }
+
+            Navigation.NavigateTo(LocalReturnUrl.Normalize(ReturnUrl));
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private string BuildError(AuthResult result)
+    {
+        var unmatched = _fieldErrors
+            .Where(pair => !FormFields.Contains(pair.Key))
+            .SelectMany(pair => pair.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        return unmatched.Count > 0
+            ? string.Join(" ", unmatched)
+            : result.Error ?? "Registrazione non riuscita.";
+    }
+}

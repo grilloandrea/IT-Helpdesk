@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + test E2E browser Playwright + CI GitHub Actions con job separati per build/unitari, format, integrazione PostgreSQL 18 ed E2E Playwright.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, registrazione pubblica UtenteBase, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + test E2E browser Playwright + CI GitHub Actions con job separati per build/unitari, format, integrazione PostgreSQL 18 ed E2E Playwright.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -141,7 +141,9 @@ dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Po
 Migrazioni e seed sono controllati da `Database:ApplyMigrationsOnStartup` e
 `Database:SeedDemoData`. In locale i default sono `true`: il primo avvio crea schema,
 ruoli e dati demo. In produzione il seed va disattivato e si usa
-`Database:BootstrapAdmin` per creare un solo Admin da variabili d'ambiente.
+`Database:BootstrapAdmin` per creare un solo Admin da variabili d'ambiente. Con il seed
+demo disattivato non esistono utenti demo: un visitatore può registrarsi autonomamente
+dalla pagina pubblica `/register` e ottenere un account `UtenteBase`.
 La durata dei refresh token si configura con `Jwt:RefreshTokenExpiryDays` (default 14).
 La directory degli allegati si configura con `Attachments:StoragePath` (default `uploads`,
 relativa alla content root dell'API) ed è esclusa da Git. Il limite per file è 10 MB.
@@ -260,10 +262,10 @@ src/
     ├── Program.cs                       # HttpClient, DI auth, ApiBaseUrl assoluto o same-origin
     ├── App.razor                        # inizializzazione sessione + routing autorizzato
     ├── Layout/                          # MainLayout, NavMenu, LoginDisplay
-    ├── Pages/                           # Home, Login, Account, Ticket*, Asset*, Dashboard, Audit
+    ├── Pages/                           # Home, Login, Register, Account, Ticket*, Asset*, Dashboard, Audit
     ├── Shared/                          # loading, messaggi, badge ticket/asset, StatCard, errori
-    ├── Services/                        # TokenStore, AuthService, HelpdeskApiClient tipizzato
-    ├── Models/                          # contratti API ticket/asset/dashboard/audit e presentazione
+    ├── Services/                        # TokenStore, AuthService, AuthApiClient, HelpdeskApiClient, LocalReturnUrl
+    ├── Models/                          # contratti API, modelli di presentazione e form auth
     └── wwwroot/appsettings.json         # ApiBaseUrl (unica configurazione)
 
 Dockerfile                               # build Render: API + Worker in-process + Blazor statico
@@ -283,7 +285,7 @@ tests/Helpdesk.WebTests/
 ├── Infrastructure/                      # fake HttpMessageHandler, JSInterop, dati e contesto bUnit
 ├── Services/                            # TokenStore, TokenRefresher, HelpdeskApiClient, AuthService
 ├── Layout/                              # NavMenu, LoginDisplay
-├── Pages/                               # Login, Account, Ticket*, Asset*, Dashboard, Audit
+├── Pages/                               # Login, Register, Account, Ticket*, Asset*, Dashboard, Audit
 └── Routing/                             # App, route protette e accesso negato
 
 tests/Helpdesk.IntegrationTests/
@@ -542,8 +544,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 
 - Progetto `src/Helpdesk.Web`, SDK `Microsoft.NET.Sdk.BlazorWebAssembly`, senza
   riferimenti a Domain/Application/Infrastructure.
-- Implementati shell, login, profilo, logout, sessione scaduta e le aree Ticket, Asset,
-  Dashboard e Audit:
+- Implementati shell, login, registrazione pubblica, profilo, logout, sessione scaduta e le
+  aree Ticket, Asset, Dashboard e Audit:
+  - `/login`, `/register` (anonime, con collegamenti bidireazionali);
   - `/tickets`, `/tickets/new`, `/tickets/{id}`;
   - `/assets`, `/assets/new` (solo Admin), `/assets/{id}`;
   - `/dashboard` (Admin/Tecnico);
@@ -553,9 +556,25 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   sia un valore same-origin (`/`), risolto contro l'indirizzo che ha servito Blazor. Nel
   deploy Render l'immagine sovrascrive `appsettings.json` con `ApiBaseUrl: "/"`. I
   componenti non contengono URL API hardcoded.
-- `AuthApiClient` gestisce login/refresh/logout; `HelpdeskApiClient` centralizza le
-  chiamate autenticate, aggiunge il bearer, ritenta una volta dopo un refresh riuscito e
-  traduce i `ProblemDetails` in `ApiException` con stato e errori per campo.
+- `AuthApiClient` gestisce login, registrazione, refresh e logout; `HelpdeskApiClient`
+  centralizza le chiamate autenticate, aggiunge il bearer, ritenta una volta dopo un
+  refresh riuscito e traduce i `ProblemDetails` in `ApiException` con stato e errori per
+  campo.
+- La pagina pubblica `/register` raccoglie email, password, nome, cognome e reparto e non
+  espone alcun campo ruolo: il payload inviato contiene solo quei cinque campi e il server
+  crea esclusivamente un `UtenteBase`, rifiutando i ruoli elevati richiesti da anonimi.
+- `AuthService.RegisterAsync` riusa il completamento sessione del login: salva la
+  sessione, recupera `/api/auth/me`, aggiorna `AuthenticationState` e restituisce il
+  profilo. Se il recupero del profilo fallisce (`401`, errore API, rete o timeout) la
+  sessione locale viene cancellata, così non resta una sessione parzialmente valida.
+- La registrazione mostra errori FluentValidation per campo, messaggio dedicato per email
+  duplicata, `401`, rete non disponibile e timeout; il form ha stato di caricamento e
+  impedisce il doppio submit. Login e registrazione si collegano reciprocamente preservando
+  `returnUrl`.
+- `LocalReturnUrl` normalizza la destinazione dopo login e registrazione: accetta solo
+  percorsi locali e ignora URL esterni, protocol-relative (`//`), backslash e caratteri di
+  controllo, tornando a `/account`. Un utente già autenticato che apre `/register` viene
+  rediretto a `/account` come nel login.
 - `TicketModels`, `AssetModels`, `DashboardModels`, `AuditModels` e i relativi enum del
   client rispecchiano solo il contratto JSON dell'API; le regole di dominio restano nel
   backend.
@@ -588,8 +607,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   resta e `HelpdeskApiClient` propaga un errore transitorio che le pagine mostrano con
   retry, senza lasciare schermate vuote. Dopo un retry ancora `401` la sessione viene
   invalidata.
-- `Login` accetta come `returnUrl` solo percorsi locali: URL esterni, protocol-relative
-  (`//`), backslash e caratteri di controllo vengono ignorati e si torna a `/account`.
+- `Login` e `Register` accettano come `returnUrl` solo percorsi locali: URL esterni,
+  protocol-relative (`//`), backslash e caratteri di controllo vengono ignorati e si torna
+  a `/account`.
 - `TokenAuthenticationStateProvider` costruisce l'identità per la UI; non è una fonte di
   autorizzazione. `[Authorize]`, `AuthorizeView` e i menu per ruolo sono solo esperienza
   utente: il server ricontrolla sempre ruoli e visibilità.
@@ -600,8 +620,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   scadenza con redirect a `/login?expired=true`.
 - CORS: la policy `Frontend` in `Program.cs` usa `Cors:AllowedOrigins`; default
   `http://localhost:5254`. Swagger e client non browser non richiedono CORS.
-- I form di creazione ticket e asset impediscono il doppio submit mentre la richiesta è
-  in corso; i controlli client restano di presentazione e il server rivalida tutto.
+- I form di creazione ticket, creazione asset e registrazione impediscono il doppio submit
+  mentre la richiesta è in corso; i controlli client restano di presentazione e il server
+  rivalida tutto.
 - Convenzioni: componenti in `Pages/`, `Layout/`, `Shared/`; servizi auth e client API in
   `Services/`; contratti API e modelli di presentazione in `Models/`. Niente logica di
   dominio nel client.
@@ -691,20 +712,21 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 
 - **Automatiche a ogni push/PR verso `main` (`.github/workflows/ci.yml`):**
   - job **Build & unit tests**: restore, build Release di `ITHelpdesk.sln` con
-    `--warnaserror`, poi test della soluzione (**188 unitari + 105 frontend bUnit**);
+    `--warnaserror`, poi test della soluzione (**188 unitari + 129 frontend bUnit**);
   - job **Format check**: `dotnet format --verify-no-changes` su `ITHelpdesk.sln`,
     `Helpdesk.IntegrationTests.csproj` e `Helpdesk.E2ETests.csproj`;
   - job **Integration tests (PostgreSQL 18)**: service container `postgres:18` con health
     check `pg_isready`, database dedicato `helpdesk_integration`, credenziali effimere del
-    job e **114 test di integrazione**;
+    job e **117 test di integrazione**;
   - job **E2E tests (Playwright)**: service container `postgres:18` con health check,
     database `helpdesk_integration`, credenziali effimere del job, Chromium con dipendenze
-    di sistema e **9 test E2E**; trace e screenshot vengono caricati come artefatto solo in
+    di sistema e **10 test E2E**; trace e screenshot vengono caricati come artefatto solo in
     caso di fallimento, dopo la rimozione di token e credenziali.
 - **Manuali / non eseguiti a ogni push:**
   - smoke test live contro il deploy Render/Neon (`deploy/smoke-test.ps1`);
   - conferma del ciclo Worker nei log Render (serve accesso al pannello o alle API Render);
   - smoke test locale `--run-once` del Worker contro database reale;
+  - smoke test locale della registrazione pubblica (14 controlli API) e del frontend;
   - revisione visiva e rigenerazione degli screenshot;
   - workflow separato `worker-heartbeat.yml`, eseguito solo su schedule o
     `workflow_dispatch`.
@@ -731,7 +753,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   contenuto utente, comportamento di `--run-once` e gestione dell'errore nel loop.
 - Esegui sempre l'intera suite unitaria: attualmente 188 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release con `--warnaserror` e test di `ITHelpdesk.sln`
-  (188 unitari + 105 frontend bUnit) su push/PR verso `main` nel job **Build & unit tests**.
+  (188 unitari + 129 frontend bUnit) su push/PR verso `main` nel job **Build & unit tests**.
   Il `--warnaserror` è applicato a `dotnet build`; il restore dopo l'aggiornamento di
   `Microsoft.Bcl.Cryptography` alla 10.0.16 non produce più l'avviso NU1903.
 
@@ -751,8 +773,14 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   ruolo, ticket `Closed` e asset `Retired`, note di risoluzione e form di assegnazione.
 - I test non duplicano le regole di dominio nel client e non richiedono browser, rete,
   database o file system. Esegui `dotnet test ITHelpdesk.sln -c Release`: la suite
-  comprende **188 test unitari + 105 test frontend bUnit**. I test frontend sono automatici
+  comprende **188 test unitari + 129 test frontend bUnit**. I test frontend sono automatici
   in CI nel job **Build & unit tests** tramite `ITHelpdesk.sln`.
+- La suite bUnit copre anche la registrazione pubblica: validazione client, payload senza
+  campo `role`, salvataggio sessione e recupero profilo, `returnUrl` locali e valori
+  esterni/protocol-relative/backslash, errori FluentValidation per campo, email duplicata,
+  `401`, rete non disponibile, fallimento del recupero profilo con pulizia della sessione,
+  doppio submit, redirect di un utente già autenticato e collegamenti bidirezionali con il
+  login.
 
 ### Test di integrazione
 
@@ -799,8 +827,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   credenziali effimere del job; la connection string non punta a database esterni e non
   contiene segreti reali. Il job **Format check** verifica anche la formattazione di questo
   progetto.
-- Stato attuale: **188 test unitari + 105 test frontend bUnit + 114 test di integrazione +
-  9 test E2E Playwright**, tutti verdi.
+- Stato attuale: **188 test unitari + 129 test frontend bUnit + 117 test di integrazione +
+  10 test E2E Playwright**, tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
   61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
   integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
@@ -809,8 +837,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   La matrice completa per ruolo, endpoint, route, casi limite e copertura è in
   `docs/user-flow-verification.md`.
 - Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
-  - mancano la pagina pubblica `/register` e una gestione utenti Admin dedicata senza
-    token;
+  - manca una gestione utenti Admin dedicata senza restituire token (la pagina pubblica
+    `/register` è ora disponibile e crea solo `UtenteBase`);
   - lo stato "una volta al giorno" del Worker è per processo: un restart può ripetere
     l'invio e la persistenza dello scheduler resta una scelta futura separata;
   - il ciclo del Worker live su Render non è confermato nei log perché non c'è accesso al
@@ -916,13 +944,14 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   chromium`; l'artefatto `e2e-failure-artifacts` viene caricato solo con `if: failure()`.
   Il job **Format check** verifica anche la formattazione di questo progetto. La suite è
   stata eseguita tre volte consecutive senza flakiness in locale; localmente resta opt-in.
-- Scenari coperti (9 test): anonimo con deep link e ritorno dopo login; UtenteBase che
-  crea un ticket, commenta, carica/scarica un allegato verificandone nome e contenuto, non
-  vede ticket altrui né azioni manageriali; Tecnico che assegna e risolve un ticket, usa la
-  dashboard e assegna un asset a un UtenteBase; Admin che crea un asset, consulta/filtra/
-  pagina l'audit e verifica i controlli riservati; logout con successivo blocco delle route
-  protette; viewport mobile con menu e navigazione; errore API `ProblemDetails` e errore di
-  rete con recupero tramite retry.
+- Scenari coperti (10 test): anonimo con deep link e ritorno dopo login; visitatore anonimo
+  che si registra dalla pagina pubblica, crea un ticket, esce e rientra con le nuove
+  credenziali; UtenteBase che crea un ticket, commenta, carica/scarica un allegato
+  verificandone nome e contenuto, non vede ticket altrui né azioni manageriali; Tecnico che
+  assegna e risolve un ticket, usa la dashboard e assegna un asset a un UtenteBase; Admin
+  che crea un asset, consulta/filtra/pagina l'audit e verifica i controlli riservati;
+  logout con successivo blocco delle route protette; viewport mobile con menu e
+  navigazione; errore API `ProblemDetails` e errore di rete con recupero tramite retry.
 
 ---
 
@@ -1029,8 +1058,8 @@ Prima di considerare concluso un task:
 - [ ] `dotnet format ITHelpdesk.sln --verify-no-changes` → pulito.
 - [ ] Se cambia lo schema: migrazione creata e applicata; seed ancora idempotente.
 - [ ] Se cambia l'API: Swagger aggiornato, `Helpdesk.Api.http` e README aggiornati.
-- [ ] Smoke test manuale: login, refresh, logout e pagina protetta del frontend;
-      endpoint principale con JWT; `--run-once` del Worker quando toccato.
+- [ ] Smoke test manuale: login, refresh, logout, registrazione pubblica e pagina protetta
+      del frontend; endpoint principale con JWT; `--run-once` del Worker quando toccato.
 - [ ] Nessun segreto, file generato o artefatto (`bin/`, `obj/`, `*.log`) nel commit.
 - [ ] Commit Conventional Commits, senza attribuzione AI, pushato su `origin/main`.
 - [ ] Working tree pulito.
@@ -1072,7 +1101,9 @@ Architettura:
 Scelte obbligatorie di produzione:
 
 - `Database__ApplyMigrationsOnStartup=true` (una sola istanza Render);
-- `Database__SeedDemoData=false`: niente utenti, asset o ticket demo;
+- `Database__SeedDemoData=false`: niente utenti, asset o ticket demo; un visitatore può
+  creare autonomamente un account `UtenteBase` dalla pagina pubblica `/register`, mentre
+  l'Admin resta quello creato da `Database__BootstrapAdmin`;
 - `Database__BootstrapAdmin__Email/Password`: unico Admin iniziale da variabili Render;
 - `Jwt__Key` generata da Render, almeno 32 caratteri; l'app rifiuta i valori di sviluppo;
 - `Worker__Enabled=true`, `Worker__RunOnStartup=true`, `Worker__SummaryHourUtc=7`;

@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text.Json;
 using Helpdesk.Web.Models;
 
 namespace Helpdesk.Web.Services;
@@ -456,22 +455,7 @@ public sealed class HelpdeskApiClient(
             return;
         }
 
-        ApiProblem? problem = null;
-
-        try
-        {
-            problem = await response.Content.ReadFromJsonAsync<ApiProblem>(cancellationToken);
-        }
-        catch (JsonException)
-        {
-            // Some failures (for example an empty 401) do not include a problem body.
-        }
-        catch (NotSupportedException)
-        {
-            // The response is not JSON: fall back to a generic message.
-        }
-
-        throw new ApiException(response.StatusCode, problem);
+        throw await ApiException.FromResponseAsync(response, cancellationToken);
     }
 
     private static string ResolveFileName(ContentDispositionHeaderValue? disposition)

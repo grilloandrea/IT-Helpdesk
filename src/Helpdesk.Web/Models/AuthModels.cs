@@ -2,6 +2,13 @@ namespace Helpdesk.Web.Models;
 
 public sealed record LoginRequest(string Email, string Password);
 
+public sealed record RegisterRequest(
+    string Email,
+    string Password,
+    string FirstName,
+    string LastName,
+    string Department);
+
 public sealed record RefreshTokenRequest(string RefreshToken);
 
 public sealed record LogoutRequest(string RefreshToken);
@@ -48,9 +55,18 @@ public sealed record SessionInfo(
     DateTimeOffset AccessTokenExpiresAtUtc,
     DateTimeOffset RefreshTokenExpiresAtUtc);
 
-public sealed record AuthResult(bool Succeeded, string? Error, UserProfile? User)
+public sealed record AuthResult(
+    bool Succeeded,
+    string? Error,
+    UserProfile? User,
+    IReadOnlyDictionary<string, string[]>? FieldErrors = null)
 {
     public static AuthResult Success(UserProfile user) => new(true, null, user);
 
     public static AuthResult Failure(string error) => new(false, error, null);
+
+    public static AuthResult Failure(
+        string error,
+        IReadOnlyDictionary<string, string[]> fieldErrors)
+        => new(false, error, null, fieldErrors);
 }

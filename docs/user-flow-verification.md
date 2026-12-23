@@ -116,6 +116,27 @@ trace e screenshot caricati solo su fallimento e ripuliti da token e credenziali
 E2E resta fuori da `ITHelpdesk.sln` ma non è più solo opt-in: in CI è automatica. Non
 vengono eseguiti test live contro Render o Neon a ogni push.
 
+**Aggiornamento successivo (registrazione pubblica):** la suite attuale conta **188 test
+unitari + 129 test frontend bUnit + 117 test di integrazione + 10 test E2E Playwright**,
+tutti verdi. È stata aggiunta la pagina pubblica `/register`, anonima e collegata
+bidirezionalmente a `/login`: raccoglie email, password, nome, cognome e reparto, non
+espone alcun campo ruolo e crea esclusivamente un `UtenteBase`. `AuthService.RegisterAsync`
+riusa il completamento sessione del login (salvataggio sessione, `GET /api/auth/me`,
+aggiornamento `AuthenticationState`); email duplicata, errori FluentValidation per campo,
+`401`, rete non disponibile e fallimento del recupero profilo vengono gestiti senza
+lasciare una sessione parzialmente valida. Il form impedisce il doppio submit, login e
+registrazione preservano `returnUrl` e accettano solo destinazioni locali sicure; un utente
+già autenticato che apre `/register` viene rediretto a `/account` come nel login. In
+produzione `Database:SeedDemoData=false`: non esistono utenti demo e un visitatore può ora
+creare autonomamente il proprio account `UtenteBase` da `/register`, mentre l'Admin resta
+quello creato da `Database:BootstrapAdmin`. Non sono stati aggiunti utenti demo reali né
+credenziali nel repository. La suite bUnit copre i form e i casi di errore, quella di
+integrazione copre payload pubblico senza ruolo, ruolo elevato rifiutato ed errori per
+campo, e lo scenario E2E copre visitatore anonimo → registrazione → creazione ticket →
+logout → nuovo login. Lo smoke test manuale del flusso API ha superato 14 controlli
+(registrazione senza ruolo, solo `UtenteBase`, profilo, ticket, logout, refresh revocato,
+nuovo login, email duplicata, ruolo Admin rifiutato e `401` senza token).
+
 ## Esito della baseline
 
 Ambiente: Windows, .NET SDK `11.0.100` con target `net10.0`, PostgreSQL 18 locale attivo.
@@ -170,7 +191,7 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
-| Autenticazione | `/`, `/login`; `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout` | Home e login; registrazione pubblica come solo `UtenteBase`; login; rotazione refresh token; logout del token corrente | `GET /api/auth/me` senza token (`401`); registrazione con ruolo elevato (`403`); accesso alle aree protette | Email duplicata, creazione ruoli elevati da Admin, ruolo sconosciuto, campi ai limiti (100/101 caratteri, password 7/8, email >256), access token scaduto/non valido, refresh concorrente, logout ripetuto e indipendenza dispositivi coperti a integrazione; login, validazione client, `returnUrl` sicuri, logout e sessione scaduta coperti da bUnit; deep link anonimo e ritorno dopo login coperti da E2E Playwright; pagina `/register` assente nel frontend | A-I, A-W, A-E, M |
+| Autenticazione | `/`, `/login`, `/register`; `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout` | Home, login e registrazione pubblica; registrazione pubblica come solo `UtenteBase`; login; rotazione refresh token; logout del token corrente | `GET /api/auth/me` senza token (`401`); registrazione con ruolo elevato (`403`); accesso alle aree protette | Email duplicata, creazione ruoli elevati da Admin, ruolo sconosciuto, campi ai limiti (100/101 caratteri, password 7/8, email >256), access token scaduto/non valido, refresh concorrente, logout ripetuto e indipendenza dispositivi coperti a integrazione; payload pubblico senza campo ruolo, ruolo Admin iniettato rifiutato senza creare utenti ed errori di validazione per campo coperti a integrazione; login, registrazione con payload senza ruolo, errori per campo, email duplicata, `401`, rete non disponibile, fallimento recupero profilo, `returnUrl` sicuri, doppio submit, redirect da autenticato, logout e sessione scaduta coperti da bUnit; deep link anonimo, ritorno dopo login e scenario registrazione → ticket → logout → nuovo login coperti da E2E Playwright; pagina `/register` disponibile con collegamenti bidirezionali al login | A-I, A-W, A-E, M |
 | Route protette | `/account`, `/tickets`, `/tickets/new`, `/tickets/{id}`, `/assets`, `/assets/{id}`, `/assets/new`, `/dashboard`, `/audit` | Nessuna: redirect a `/login?returnUrl=...` | Accesso diretto alle pagine | Redirect con `returnUrl` e accesso negato per ruolo coperti da bUnit; `returnUrl` esterno/protocol-relative/backslash viene ignorato e torna a `/account`; deep link anonimo e blocco delle route dopo logout coperti da E2E Playwright | A-W, A-E, M |
 | Ticket | `/api/tickets`, `/api/tickets/{id}`, `/api/tickets/{id}/comments`, `/api/tickets/{id}/attachments*` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT | Manca test sistematico di ogni endpoint senza token | A-I (solo `GET /api/tickets`), M |
 | Asset | `/api/assets`, `/api/assets/{id}`, `/api/assets/{id}/assign`, `/api/assets/{id}/unassign`, `/api/assets/{id}/status`, `/api/assets/assignees` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT, incluso l'elenco assegnatari | Tutti i verbi principali (`GET` elenco/dettaglio, `POST`, `PUT` assign/unassign/status) e `GET /api/assets/assignees` coperti a integrazione con `401` | A-I |
@@ -372,23 +393,30 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   `fix(tickets): preserve resolution notes on auto close` e
   `fix(worker): encode user content in summary html`; il refactor è
   `refactor(worker): make run-once and loop execution testable`.
-- **Ancora aperti:** pagina pubblica `/register` e gestione utenti Admin dedicata (B-05),
-  conferma esterna dei log Worker su Render. La suite E2E Playwright copre i flussi
-  browser principali ed è eseguita automaticamente in CI nel job dedicato con PostgreSQL 18
-  e Chromium; localmente resta opt-in. Lo stato "una volta al
+- **Ancora aperti:** gestione utenti Admin dedicata (B-05; la pagina pubblica `/register`
+  è ora risolta), conferma esterna dei log Worker su Render. La suite E2E Playwright copre i
+  flussi browser principali ed è eseguita automaticamente in CI nel job dedicato con
+  PostgreSQL 18 e Chromium; localmente resta opt-in. Lo stato "una volta al
   giorno" del Worker è in memoria e quindi per processo: un restart può ripetere l'invio;
   la persistenza dello scheduler resta una scelta futura separata e non è stata introdotta
   alcuna tabella di stato Worker.
 
-### B-05 - Funzionalità mancanti per usare tutto dal frontend (priorità media)
+### B-05 - Funzionalità mancanti per usare tutto dal frontend (priorità media) - PARZIALMENTE RISOLTO
 
-- **Registrazione pubblica:** l'endpoint `POST /api/auth/register` esiste, ma non esiste la
-  pagina `/register`. In produzione il seed demo è disabilitato, quindi un visitatore non
-  può creare autonomamente un account dal frontend.
-- **Gestione utenti Admin:** non esiste una pagina dedicata né un comando amministrativo
-  dedicato per creare UtenteBase/Tecnico/Admin senza restituire token. L'unica via attuale
-  è chiamare `/api/auth/register` con un token Admin (ad esempio da Swagger), che però
-  restituisce e persiste una sessione per il nuovo utente.
+- **Registrazione pubblica (RISOLTA):** l'endpoint `POST /api/auth/register` esisteva già,
+  ma mancava la pagina `/register`. Ora un visitatore anonimo può registrarsi da
+  `/register` con email, password, nome, cognome e reparto: non esiste alcun campo ruolo e
+  il server crea solo `UtenteBase`. La pagina salva la sessione, recupera `/api/auth/me`,
+  aggiorna `AuthenticationState` e naviga a una destinazione locale sicura (default
+  `/account`); gestisce errori per campo, email duplicata, `401`, rete non disponibile e
+  fallimento del recupero profilo senza lasciare sessioni parziali. In produzione il seed
+  demo è disabilitato: un visitatore può quindi creare autonomamente un `UtenteBase`, mentre
+  l'Admin resta quello bootstrap. Copertura: test bUnit del form e del servizio, test di
+  integrazione del payload pubblico e scenario E2E completo.
+- **Gestione utenti Admin (ANCORA APERTA):** non esiste una pagina dedicata né un comando
+  amministrativo dedicato per creare UtenteBase/Tecnico/Admin senza restituire token.
+  L'unica via attuale è chiamare `/api/auth/register` con un token Admin (ad esempio da
+  Swagger), che però restituisce e persiste una sessione per il nuovo utente.
 
 ### B-06 - Download allegato cross-origin senza nome file originale (priorità media) - RISOLTO
 
@@ -411,9 +439,9 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 - Worker `--run-once` live: chiusura automatica di 3 ticket inattivi, invio del riepilogo
   Console e uscita 0; il ciclo live su Render resta da confermare nei log esterni.
 - Controlli visuali manuali e smoke browser live: i flussi browser principali sono ora
-  coperti dalla suite E2E Playwright locale (anonimo, UtenteBase, Tecnico, Admin, logout,
-  viewport mobile, errori API). Restano manuali la revisione visiva e lo smoke del deploy
-  pubblico.
+  coperti dalla suite E2E Playwright locale (anonimo, registrazione pubblica, UtenteBase,
+  Tecnico, Admin, logout, viewport mobile, errori API). Restano manuali la revisione visiva
+  e lo smoke del deploy pubblico.
 
 I test frontend bUnit coprono automaticamente componenti, sessione, servizi e routing per
 ruolo; la suite E2E Playwright copre i flussi browser end-to-end. I confini di

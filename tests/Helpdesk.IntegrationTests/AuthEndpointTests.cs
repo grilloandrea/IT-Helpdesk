@@ -537,6 +537,94 @@ public sealed class AuthEndpointTests(IntegrationTestHost host)
     }
 
     [Fact]
+    public async Task Register_PublicPayloadWithoutRole_CreatesEndUserAndAllowsLogin()
+    {
+        using var client = host.Factory.CreateClient();
+        var email = NewEmail();
+
+        var response = await client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/auth/register",
+            new
+            {
+                email,
+                password = NewUserPassword,
+                firstName = "Pubblico",
+                lastName = "Utente",
+                department = "Amministrazione"
+            });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var auth = await response.ReadAsync<AuthResponseDto>();
+        Assert.Equal(email, auth.User.Email);
+        Assert.Equal("Pubblico", auth.User.FirstName);
+        Assert.Equal("Utente", auth.User.LastName);
+        Assert.Equal("Amministrazione", auth.User.Department);
+        Assert.Equal(new[] { Roles.EndUser }, auth.User.Roles);
+        Assert.False(string.IsNullOrWhiteSpace(auth.Token));
+        Assert.False(string.IsNullOrWhiteSpace(auth.RefreshToken));
+
+        var login = await client.LoginAsync(email, NewUserPassword);
+        Assert.Equal(new[] { Roles.EndUser }, login.User.Roles);
+        var meResponse = await client.SendJsonAsync(HttpMethod.Get, "/api/auth/me", null, login.Token);
+        Assert.Equal(HttpStatusCode.OK, meResponse.StatusCode);
+        var profile = await meResponse.ReadAsync<UserDto>();
+        Assert.Equal(email, profile.Email);
+        Assert.Equal(new[] { Roles.EndUser }, profile.Roles);
+    }
+
+    [Fact]
+    public async Task Register_PublicPayloadWithAdminRole_ReturnsForbiddenWithoutCreatingUser()
+    {
+        using var client = host.Factory.CreateClient();
+        var email = NewEmail();
+
+        var response = await client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/auth/register",
+            new
+            {
+                email,
+                password = NewUserPassword,
+                firstName = "Tentativo",
+                lastName = "Admin",
+                department = "QA",
+                role = Roles.Admin
+            });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var loginResponse = await client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/auth/login",
+            new { email, password = NewUserPassword });
+        Assert.Equal(HttpStatusCode.Unauthorized, loginResponse.StatusCode);
+
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.False(await dbContext.Users.AnyAsync(user => user.NormalizedEmail == email.ToUpperInvariant()));
+    }
+
+    [Fact]
+    public async Task Register_WithEmptyFields_ReturnsValidationErrorsForEachField()
+    {
+        using var client = host.Factory.CreateClient();
+
+        var response = await client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/auth/register",
+            new RegisterUserCommand(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var errors = document.RootElement.GetProperty("errors");
+        Assert.True(errors.TryGetProperty("Email", out _));
+        Assert.True(errors.TryGetProperty("Password", out _));
+        Assert.True(errors.TryGetProperty("FirstName", out _));
+        Assert.True(errors.TryGetProperty("LastName", out _));
+        Assert.True(errors.TryGetProperty("Department", out _));
+    }
+
+    [Fact]
     public async Task Register_WithInvalidEmail_ReturnsBadRequest()
     {
         using var client = host.Factory.CreateClient();

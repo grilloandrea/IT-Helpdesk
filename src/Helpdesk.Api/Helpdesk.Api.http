@@ -11,6 +11,18 @@
 ### Health check
 GET {{Helpdesk_Host}}/health
 
+# Registrazione pubblica (crea solo UtenteBase, nessun campo ruolo)
+POST {{Helpdesk_Host}}/api/auth/register
+Content-Type: application/json
+
+{
+  "email": "nuovo.utente@example.invalid",
+  "password": "Password123!",
+  "firstName": "Nuovo",
+  "lastName": "Utente",
+  "department": "Amministrazione"
+}
+
 ### Login Admin
 POST {{Helpdesk_Host}}/api/auth/login
 Content-Type: application/json
