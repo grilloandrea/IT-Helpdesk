@@ -27,6 +27,7 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
         const string descriptionSecret = "DESCRIZIONE_RISERVATA_AUDIT";
         const string commentSecret = "COMMENTO_RISERVATO_AUDIT";
         const string notesSecret = "NOTE_RISERVATE_AUDIT";
+        const string attachmentFileName = "allegato-riservato-audit.txt";
 
         var ticketId = await CreateTicketAsync(client, endUser.Token, descriptionSecret);
 
@@ -55,7 +56,7 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
             client,
             ticketId,
             endUser.Token,
-            "audit.txt",
+            attachmentFileName,
             "text/plain",
             Encoding.UTF8.GetBytes("Contenuto allegato audit."));
         Assert.Equal(HttpStatusCode.Created, uploadResponse.StatusCode);
@@ -84,6 +85,13 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
         Assert.Contains("InProgress", statusChanged.Metadata);
         Assert.Contains("Resolved", statusChanged.Metadata);
 
+        var uploaded = Assert.Single(
+            auditPage.Items,
+            item => item.Action == AuditAction.TicketAttachmentUploaded);
+        Assert.Contains("attachmentId", uploaded.Metadata);
+        Assert.Contains("text/plain", uploaded.Metadata);
+        Assert.DoesNotContain("fileName", uploaded.Metadata);
+        Assert.DoesNotContain(attachmentFileName, raw);
         Assert.DoesNotContain(descriptionSecret, raw);
         Assert.DoesNotContain(commentSecret, raw);
         Assert.DoesNotContain(notesSecret, raw);

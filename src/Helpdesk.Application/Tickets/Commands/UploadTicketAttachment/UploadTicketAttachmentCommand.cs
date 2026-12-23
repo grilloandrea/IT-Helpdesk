@@ -90,7 +90,6 @@ public sealed class UploadTicketAttachmentCommandHandler(
                 AuditMetadata.Create(new Dictionary<string, string?>
                 {
                     ["attachmentId"] = attachment.Id.ToString(),
-                    ["fileName"] = attachment.OriginalFileName,
                     ["contentType"] = attachment.ContentType,
                     ["sizeBytes"] = attachment.SizeBytes.ToString()
                 }));

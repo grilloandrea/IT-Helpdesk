@@ -18,7 +18,8 @@ public class UploadTicketAttachmentCommandHandlerTests
     {
         var userId = Guid.NewGuid();
         var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, userId, Now);
-        var dbContext = CreateDbContext(ticket);
+        var capturedAudit = (AuditEvent?)null;
+        var dbContext = CreateDbContext(ticket, auditEvent => capturedAudit = auditEvent);
         var storage = new FakeAttachmentStorage();
         var handler = CreateHandler(dbContext, storage, userId);
         using var content = new MemoryStream(Encoding.UTF8.GetBytes("contenuto"));
@@ -35,6 +36,12 @@ public class UploadTicketAttachmentCommandHandlerTests
         Assert.Equal(storage.SavedKey, attachment.StorageKey);
         Assert.Equal(Now, attachment.CreatedAtUtc);
         Assert.False(storage.DeleteCalled);
+        Assert.NotNull(capturedAudit);
+        Assert.Equal(AuditAction.TicketAttachmentUploaded, capturedAudit.Action);
+        Assert.Contains(attachmentId.ToString(), capturedAudit.Metadata);
+        Assert.Contains("text/plain", capturedAudit.Metadata);
+        Assert.DoesNotContain("nota.txt", capturedAudit.Metadata);
+        Assert.DoesNotContain("fileName", capturedAudit.Metadata);
         dbContext.Verify(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -71,7 +78,10 @@ public class UploadTicketAttachmentCommandHandlerTests
         return new UploadTicketAttachmentCommandHandler(dbContext.Object, currentUser.Object, clock.Object, storage);
     }
 
-    private static Mock<IApplicationDbContext> CreateDbContext(Ticket ticket, bool failOnSave = false)
+    private static Mock<IApplicationDbContext> CreateDbContext(
+        Ticket ticket,
+        Action<AuditEvent>? captureAuditEvent = null,
+        bool failOnSave = false)
     {
         var queryable = new TestAsyncEnumerable<Ticket>(new[] { ticket });
         var query = (IQueryable<Ticket>)queryable;
@@ -84,6 +94,12 @@ public class UploadTicketAttachmentCommandHandlerTests
 
         var attachmentDbSet = new Mock<DbSet<TicketAttachment>>();
         var auditDbSet = new Mock<DbSet<AuditEvent>>();
+        if (captureAuditEvent is not null)
+        {
+            auditDbSet
+                .Setup(set => set.Add(It.IsAny<AuditEvent>()))
+                .Callback(captureAuditEvent);
+        }
 
         var dbContext = new Mock<IApplicationDbContext>();
         dbContext.SetupGet(context => context.Tickets).Returns(dbSet.Object);
