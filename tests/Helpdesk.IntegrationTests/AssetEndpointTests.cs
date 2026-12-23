@@ -1,7 +1,10 @@
 using System.Net;
 using Helpdesk.Application.Assets.Dtos;
 using Helpdesk.Domain.Enums;
+using Helpdesk.Infrastructure.Persistence;
 using Helpdesk.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Helpdesk.IntegrationTests;
 
@@ -43,6 +46,63 @@ public sealed class AssetEndpointTests(IntegrationTestHost host)
             null,
             otherEndUser.Token);
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+    }
+
+    [Fact]
+    public async Task Assets_CreateDuplicateTagOrSerial_ReturnsBadRequestWithoutPersisting()
+    {
+        using var client = host.Factory.CreateClient();
+        var admin = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
+        var assetTag = $"DUP-{Guid.NewGuid():N}";
+        var serialNumber = $"SN-DUP-{Guid.NewGuid():N}";
+
+        var first = await client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/assets",
+            new
+            {
+                assetTag,
+                name = "Primo asset",
+                category = (int)AssetCategory.Laptop,
+                serialNumber
+            },
+            admin.Token);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+
+        var duplicateTag = await client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/assets",
+            new
+            {
+                assetTag = $"  {assetTag.ToLowerInvariant()}  ",
+                name = "Asset duplicato per tag",
+                category = (int)AssetCategory.Laptop,
+                serialNumber = $"SN-OTHER-{Guid.NewGuid():N}"
+            },
+            admin.Token);
+        Assert.Equal(HttpStatusCode.BadRequest, duplicateTag.StatusCode);
+        var duplicateTagRaw = await duplicateTag.Content.ReadAsStringAsync();
+        Assert.Contains("codice asset", duplicateTagRaw);
+
+        var duplicateSerial = await client.SendJsonAsync(
+            HttpMethod.Post,
+            "/api/assets",
+            new
+            {
+                assetTag = $"DUP-OTHER-{Guid.NewGuid():N}",
+                name = "Asset duplicato per seriale",
+                category = (int)AssetCategory.Laptop,
+                serialNumber = $"  {serialNumber}  "
+            },
+            admin.Token);
+        Assert.Equal(HttpStatusCode.BadRequest, duplicateSerial.StatusCode);
+        var duplicateSerialRaw = await duplicateSerial.Content.ReadAsStringAsync();
+        Assert.Contains("numero di serie", duplicateSerialRaw);
+
+        await using var scope = host.Factory.Services.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(1, await dbContext.Assets.CountAsync(asset => asset.AssetTag == assetTag.ToUpperInvariant()));
+        Assert.Equal(1, await dbContext.Assets.CountAsync(asset => asset.SerialNumber == serialNumber));
     }
 
     [Fact]

@@ -3,7 +3,9 @@ using Helpdesk.Application.Common.Audit;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Domain.Entities;
 using Helpdesk.Domain.Enums;
+using Helpdesk.Domain.Exceptions;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 
 namespace Helpdesk.Application.Assets.Commands.CreateAsset;
 
@@ -57,6 +59,17 @@ public sealed class CreateAssetCommandHandler(
             request.SerialNumber,
             request.PurchaseDate,
             now);
+
+        if (await dbContext.Assets.AnyAsync(a => a.AssetTag == asset.AssetTag, cancellationToken))
+        {
+            throw new DomainException("Esiste già un asset con questo codice asset.");
+        }
+
+        if (asset.SerialNumber is not null
+            && await dbContext.Assets.AnyAsync(a => a.SerialNumber == asset.SerialNumber, cancellationToken))
+        {
+            throw new DomainException("Esiste già un asset con questo numero di serie.");
+        }
 
         dbContext.Assets.Add(asset);
 
