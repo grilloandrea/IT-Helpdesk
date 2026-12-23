@@ -559,8 +559,10 @@ POST /api/tickets
 
 `DailyMaintenanceWorker` gira in background e ogni `Worker:CheckIntervalMinutes`:
 
-1. **Chiude automaticamente** i ticket non chiusi con `LastActivityAtUtc` più vecchio di `Worker:InactiveTicketDays` (default 30).
-2. **Invia il riepilogo giornaliero** una volta al giorno dopo `Worker:SummaryHourUtc` (default 0 per la demo), con KPI ticket/asset e i 5 ticket aperti più vecchi.
+1. **Chiude automaticamente** i ticket non `Closed` con `LastActivityAtUtc` più vecchio di `Worker:InactiveTicketDays` (default 30). Un ticket esattamente sul cutoff non viene chiuso e i ticket già `Closed` sono esclusi; una seconda esecuzione non produce duplicazioni. Le note automatiche vengono aggiunte solo quando mancano: le note di risoluzione già presenti, anche su ticket `Resolved` o riaperti, non vengono sovrascritte. La chiusura registra un evento di audit `TicketStatusChanged` con `reason=inactive` e l'attore di sistema disponibile.
+2. **Invia il riepilogo giornaliero** quando `Worker:SummaryHourUtc` è raggiunto e non è già stato inviato nella stessa giornata UTC del processo, con KPI ticket/asset e i 5 ticket aperti più vecchi. I valori controllati dagli utenti inseriti nell'HTML (titolo e nome assegnatario, oltre a priorità e stato) vengono codificati con `WebUtility.HtmlEncode`.
+
+Il limite "una volta al giorno" è solo in memoria, quindi **per processo**: un restart del Worker può ripetere l'invio nella stessa giornata. Non esiste una tabella di stato Worker in questo step; la persistenza dello scheduler è una scelta futura separata. Il Worker standalone usa `SystemCurrentUserService` (`ActorUserId=null`, `ActorEmail=system@helpdesk.local`); nel Worker hosted nell'API senza `HttpContext` l'attore di audit resta nullo.
 
 L'invio email è astratto da `IEmailService`. Il provider si seleziona con
 `Email:Provider`:
@@ -569,9 +571,12 @@ L'invio email è astratto da `IEmailService`. Il provider si seleziona con
 - `Smtp`: `SmtpEmailService` invia tramite MailKit con host, porta, TLS, credenziali,
   mittente e timeout configurabili.
 
-Gli errori SMTP e i timeout vengono registrati senza includere credenziali o corpo
-dell'email. Nel Worker in esecuzione continua un ciclo fallito viene loggato e il ciclo
-successivo riprova; `--run-once` termina con errore se l'invio non riesce.
+Gli errori SMTP e i timeout vengono registrati senza includere credenziali, corpo
+dell'email o contenuti utente; `MaintenanceRunner` e `DailyMaintenanceWorker` loggano solo
+metadati operativi e `SmtpEmailService` non espone la password. Nel Worker in esecuzione
+continua un ciclo fallito viene loggato e il ciclo successivo ritenta l'invio (lo stato non
+viene marcato come inviato); `--run-once` esegue un solo ciclo e termina con errore,
+senza stampare il messaggio di completamento, se l'invio non riesce.
 
 Esempio di esecuzione con `--run-once`:
 
@@ -674,7 +679,7 @@ dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
 La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
-prodotto **168 test unitari + 113 test di integrazione** verdi, format pulito, smoke test
+prodotto **188 test unitari + 113 test di integrazione** verdi, format pulito, smoke test
 API locale con **22 controlli superati**, Worker `--run-once` e frontend verificati su
 login, ticket, asset, dashboard e audit, più smoke test manuale del ticket chiuso in sola
 lettura (API `400` per proprietario, Tecnico e Admin, dettaglio frontend senza form di
@@ -683,14 +688,16 @@ elenco assegnatari asset. Lo smoke test dei flussi modificati asset, dashboard e
 superato **47 controlli**: normalizzazione campi opzionali, duplicati tag/seriale,
 `PurchaseDate` futura, filtri/ricerca, assegnazione e transizioni, no-op senza audit,
 ruoli e `inactiveDays` dashboard, filtri combinati audit, pagina estrema senza overflow e
-assenza di testo libero nei metadati.
+assenza di testo libero nei metadati. La copertura dei confini Worker verifica auto-close,
+cutoff, esclusione `Closed`, note automatiche preservate, audit di sistema, invio
+giornaliero, encoding HTML, retry su errore SMTP e comportamento di `--run-once`.
 
 La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono in
 [`docs/user-flow-verification.md`](docs/user-flow-verification.md): baseline con 61 test
 unitari + 41 di integrazione, aggiornata con la correzione dei commenti sui ticket chiusi
 (B-01), l'elenco dedicato degli assegnatari asset (B-02), i nuovi test sui confini di
-autenticazione, ticket e allegati e la copertura completa di asset, dashboard e audit. La
-matrice registra anche i bug e i gap di copertura ancora aperti.
+autenticazione, ticket e allegati, la copertura completa di asset, dashboard e audit e i
+confini del Worker. La matrice registra anche i bug e i gap di copertura ancora aperti.
 
 ### Test unitari
 
@@ -704,8 +711,12 @@ Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshTok
 `AuditEvent`), validatori FluentValidation (inclusi i confini di registrazione, login,
 ticket, allegati, asset, dashboard e audit), handler con storage fake o mock, transizioni
 asset e no-op senza audit, creazione degli eventi di audit, composizione del provider email
-e `MaintenanceRunner` con `IEmailService` fake. Nessun test apre connessioni SMTP o usa
-file system reale.
+e Worker con `MaintenanceRunner`/`WorkerRunOnce`/`DailyMaintenanceWorker`, `IDateTimeProvider`
+e `IEmailService` fake: auto-close abilitato/disabilitato, cutoff esatto e oltre, esclusione
+`Closed`, seconda esecuzione senza duplicazioni, audit di sistema, note automatiche,
+preservazione delle note esistenti, invio prima/dopo `SummaryHourUtc`, una volta al giorno
+per processo, giorno successivo, errore SMTP con retry, encoding HTML, log senza segreti e
+`--run-once`. Nessun test apre connessioni SMTP o usa file system reale.
 Il progetto Web viene compilato dalla soluzione e dalla CI; in questo step non ha una
 suite automatizzata, ma è coperto dallo smoke test manuale di autenticazione, area ticket,
 inventario asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
@@ -737,7 +748,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **168 test unitari + 113 test di integrazione**, tutti verdi.
+Stato attuale: **188 test unitari + 113 test di integrazione**, tutti verdi.
 
 ---
 

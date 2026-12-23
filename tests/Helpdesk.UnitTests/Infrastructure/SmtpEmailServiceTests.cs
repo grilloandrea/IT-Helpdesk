@@ -62,6 +62,24 @@ public class SmtpEmailServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.SendAsync(NewMessage()));
     }
 
+    [Fact]
+    public async Task SendAsync_WithInvalidSettings_DoesNotLeakCredentialsInException()
+    {
+        var service = CreateService(new SmtpOptions
+        {
+            Host = string.Empty,
+            UserName = "secret-user",
+            Password = "secret-password",
+            FromAddress = "helpdesk@example.invalid"
+        });
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => service.SendAsync(NewMessage()));
+
+        Assert.DoesNotContain("secret-user", exception.Message);
+        Assert.DoesNotContain("secret-password", exception.Message);
+    }
+
     private static SmtpEmailService CreateService(SmtpOptions smtp)
     {
         var options = Options.Create(new EmailOptions

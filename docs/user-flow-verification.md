@@ -18,8 +18,8 @@ risolto con `GET /api/assets/assignees`, endpoint dedicato ad Admin e Tecnici ch
 restituisce i dati minimi degli utenti assegnabili; `GET /api/users` mantiene le
 restrizioni precedenti.
 
-**Aggiornamento successivo (confini autenticazione, ticket e allegati):** la suite attuale
-conta **168 test unitari + 113 test di integrazione**. Il commit
+**Aggiornamento successivo (confini autenticazione, ticket e allegati):** al termine di
+quello step la suite contava **168 test unitari + 113 test di integrazione**. Il commit
 `test(api): cover auth ticket and attachment boundaries` automatizza email duplicata,
 creazione di ruoli elevati da Admin, ruolo sconosciuto, campi ai limiti, email oltre 256
 caratteri, access token scaduto/non valido, refresh concorrente con lo stesso token,
@@ -48,6 +48,25 @@ application clock`), validazione di `inactiveDays` tra 1 e 3650
 per evitare overflow con pagine estreme (`fix(audit): prevent pagination skip overflow`).
 Lo smoke test locale dei flussi modificati ha superato 47 controlli; il Worker
 `--run-once` ha inviato il riepilogo Console usando la query dashboard validata.
+
+**Aggiornamento successivo (confini Worker):** la suite attuale conta
+**188 test unitari + 113 test di integrazione**. Il commit
+`test(worker): cover maintenance boundaries` copre `MaintenanceRunner` con
+`IDateTimeProvider` e `IEmailService` fake: auto-close abilitato/disabilitato, ticket
+esattamente sul cutoff e oltre il cutoff, esclusione dei `Closed`, seconda esecuzione
+senza duplicazioni, audit con attore di sistema, note automatiche aggiunte solo se
+necessarie e preservazione delle note esistenti su ticket `Resolved` e riaperti, invio
+prima/dopo `SummaryHourUtc`, una sola esecuzione nella stessa giornata del processo,
+giorno successivo, errore SMTP con retry al ciclo successivo, encoding HTML di titolo e
+nome assegnatario, log senza segreti né contenuto utente, comportamento di `--run-once`
+(esito, orario, errore) e gestione dell'errore nel loop. I fix separati sono
+`fix(worker): use application clock in maintenance runner`,
+`fix(tickets): preserve resolution notes on auto close` e
+`fix(worker): encode user content in summary html`; il refactor di testabilità è
+`refactor(worker): make run-once and loop execution testable`. Il vincolo
+"una volta al giorno" resta in memoria e quindi per processo: un restart può ripetere
+l'invio; non è stata introdotta una tabella di stato Worker e la persistenza dello
+scheduler resta una scelta futura separata.
 
 ## Esito della baseline
 
@@ -115,7 +134,7 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Utenti | `GET /api/users`, `GET /api/assets/assignees` | Nessuna | `403` su entrambi gli endpoint | Restrizione verificata a livello integrazione per directory e assegnatari asset | A-I |
 | Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Nessuna | Pagina "Accesso negato"; API `403` | Verificato nello smoke API e coperto a integrazione per ruolo | A-I, M |
 | Audit | `/audit`; `GET /api/audit` | Nessuna | Pagina "Accesso negato"; API `403` | - | A-I, M |
-| Worker | Nessuna route | Subisce la chiusura automatica dei propri ticket inattivi e vede l'effetto nell'elenco/dettaglio | Non avvia/configura il Worker dal frontend | Soglia, cutoff e note automatiche non coperte nei test del Worker | A-U (parziale), M |
+| Worker | Nessuna route | Subisce la chiusura automatica dei propri ticket inattivi e vede l'effetto nell'elenco/dettaglio | Non avvia/configura il Worker dal frontend | Soglia, cutoff, esclusione `Closed`, note automatiche e audit di sistema coperti a unità; il Worker live su Render resta un caveat esterno | A-U, M |
 
 ### 3. Altro UtenteBase
 
@@ -125,7 +144,7 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Ticket altrui | `/tickets/{id}`; `GET /api/tickets/{id}`, commenti e allegati | Nessuna sui ticket di altri | Dettaglio (`403`), commenti (`403`), elenco/download allegati (`403`), upload (`403`) | Non è verificato manualmente nel browser il messaggio di errore su deep link; l'upload verso ticket altrui non ha test integrazione dedicato | A-I (dettaglio, elenco/download), M (solo elenco proprio) |
 | Asset altrui | `/assets/{id}`; `GET /api/assets/{id}` | Vedere solo i propri asset | Dettaglio di asset non assegnati a sé (`403`); operazioni manageriali (`403`) | Nessun test su UI per errore di dettaglio asset altrui; dettaglio e visibilità coperti a integrazione | A-I |
 | Utenti, Dashboard, Audit, assegnatari | `GET /api/users`, `GET /api/assets/assignees`, `GET /api/dashboard/summary`, `GET /api/audit`; route `/dashboard`, `/audit` | Nessuna | API `403`; pagine "Accesso negato" | `GET /api/assets/assignees` verificato `403` a integrazione; dashboard `403` coperta a integrazione; `GET /api/users` e `GET /api/audit` coperti | A-I (utenti, assegnatari, dashboard, audit), M (pagine) |
-| Worker | Nessuna route | Subisce le stesse regole del Worker | — | — | A-U (parziale) |
+| Worker | Nessuna route | Subisce le stesse regole del Worker | — | Stesse regole del Worker coperte a unità per cutoff, esclusione `Closed` e note automatiche | A-U |
 
 ### 4. Tecnico
 
@@ -138,7 +157,7 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Utenti | `GET /api/users` | Vedere solo i Tecnici, anche con filtro `role`; nessun accesso a directory completa | `role=Admin` e `role=UtenteBase` restituiscono elenco vuoto; `UtenteBase` non può accedere | Restrizione coperta a integrazione; il flusso asset usa l'endpoint dedicato `GET /api/assets/assignees`; non esiste pagina frontend dedicata | A-I |
 | Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Vedere KPI e ticket aperti più vecchi; pulsante Aggiorna | `inactiveDays` fuori dall'intervallo 1..3650 (`400`) | Ruoli, KPI, esclusione `Resolved`/`Closed` dove previsto, finestra 24 ore, soglia `inactiveDays` e validazione coperti a integrazione; validatore coperto a unità; verifica manuale della pagina riuscita | A-I, A-U, M |
 | Audit | `/audit`; `GET /api/audit` | Nessuna | Pagina "Accesso negato"; API `403` | - | A-I, M |
-| Worker | Nessuna route | Subisce/beneficia delle operazioni del Worker sui ticket | — | — | A-U (parziale), M |
+| Worker | Nessuna route | Subisce/beneficia delle operazioni del Worker sui ticket | — | Stesse regole del Worker coperte a unità per cutoff, esclusione `Closed` e note automatiche | A-U, M |
 
 ### 5. Admin
 
@@ -151,16 +170,16 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Utenti | `GET /api/users`, `GET /api/assets/assignees` | Elenco completo e filtro `role` su `/api/users`; usato dalla pagina Audit per il filtro attore; `/api/assets/assignees` per il form asset | Nessuna | Non esiste pagina `/users` o `/admin/users`; manca creazione amministrativa senza token; l'endpoint assegnatari restituisce solo `id`, `fullName`, `email` | A-I, M (indiretto) |
 | Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Vedere KPI e ticket aperti più vecchi | `inactiveDays` fuori dall'intervallo 1..3650 (`400`) | Ruoli, KPI, esclusioni, finestre temporali e validazione coperti a integrazione; validatore coperto a unità | A-I, A-U, M |
 | Audit | `/audit`; `GET /api/audit` | Consultare eventi, filtrare per azione/risorsa/attore/ID/data, paginare 10/25/50/100 | Modificare o cancellare eventi (non esistono endpoint; `DbContext` rifiuta update/delete); pagine/dimensioni/date non valide (`400`) | Filtri combinati, intervallo date inclusivo, pagina oltre l'ultima, pagina `int.MaxValue` senza overflow, limiti `pageSize` 1/100 e 0/101, assenza di segreti e testo libero (inclusi asset e metadati allegato con soli `attachmentId`/`contentType`/`sizeBytes`) coperti a integrazione; validatore coperto a unità | A-I, A-U, M |
-| Worker | Nessuna route | Configurazione tramite `Worker:*`; osserva gli eventi di audit con attore nullo | — | Il controllo live dei log Render resta un caveat esterno; in locale `--run-once` riuscito | A-U (parziale), M |
+| Worker | Nessuna route | Configurazione tramite `Worker:*`; osserva gli eventi di audit con attore di sistema (standalone) o nullo (hosted API) | — | Il controllo live dei log Render resta un caveat esterno; in locale `--run-once` riuscito; confini Worker coperti a unità | A-U, M |
 
 ### 6. Sistema / Worker
 
 | Area | Route / endpoint / comando | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
-| Autenticazione | Nessuna route HTTP; `SystemCurrentUserService` | Eseguire operazioni di sistema senza utente HTTP | Non autenticarsi come utente | Gli eventi di audit delle operazioni di sistema hanno attore nullo | A-U (indiretto), M |
-| Ticket | `CloseInactiveTicketsCommand` e `GetTicketsQuery` tramite MediatR | Chiudere i ticket non `Closed` con `LastActivityAtUtc < now - InactiveDays`; registrare audit `TicketStatusChanged` con `reason=inactive` | Non toccare i ticket `Closed`; non usare SQL diretto né `DbContext` nel Worker | Il cutoff esatto (`==`), la disabilitazione `DisableAutoClose`, l'esclusione dei `Closed`, la seconda esecuzione e le note automatiche non sono coperti; su un ticket `Resolved` con note esistenti la chiusura passa nuove note e può sovrascriverle | A-U (parziale), M |
-| Riepilogo giornaliero | `GetDashboardSummaryQuery`, `IEmailService`, `MaintenanceRunner` | Inviare una volta al giorno dopo `SummaryHourUtc` a `SummaryRecipient` con provider Console o SMTP | Inviare prima dell'orario configurato; inviare due volte nello stesso processo nella stessa giornata | Lo stato "una volta al giorno" è in memoria: un restart del processo può ripetere l'invio; titolo e nome assegnatario sono interpolati nell'HTML senza encoding; prima/dopo `SummaryHourUtc`, errore SMTP e retry non coperti | A-U (solo test principale con fake email), M |
-| Configurazione e ciclo | `DailyMaintenanceWorker`, `--run-once`, `WorkerOptions` | Loop con `PeriodicTimer`; `--run-once` esegue un ciclo ed esce; errori loggati senza fermare il loop; `--run-once` termina in errore se l'invio non riesce | Nessuna route o endpoint per pilotare il Worker | `InactiveTicketDays`, `SummaryHourUtc`, `CheckIntervalMinutes` non hanno validazione esplicita; `MaintenanceRunner` usa `DateTimeOffset.UtcNow` invece di `IDateTimeProvider` | A-U (parziale), M |
+| Autenticazione | Nessuna route HTTP; `SystemCurrentUserService` | Eseguire operazioni di sistema senza utente HTTP | Non autenticarsi come utente | Gli eventi di audit del Worker standalone usano `ActorUserId=null` e `ActorEmail=system@helpdesk.local`; nel Worker hosted nell'API senza `HttpContext` l'attore è nullo | A-U, M |
+| Ticket | `CloseInactiveTicketsCommand` e `GetTicketsQuery` tramite MediatR | Chiudere i ticket non `Closed` con `LastActivityAtUtc < now - InactiveDays`; registrare audit `TicketStatusChanged` con `reason=inactive` | Non toccare i ticket `Closed`; non usare SQL diretto né `DbContext` nel Worker | Cutoff esatto (`==`) non chiuso e oltre il cutoff chiuso, esclusione `Closed`, `DisableAutoClose`, seconda esecuzione senza duplicazioni, audit con attore di sistema, note automatiche solo se mancanti e preservazione delle note esistenti su `Resolved` e ticket riaperti coperti a unità | A-U, M |
+| Riepilogo giornaliero | `GetDashboardSummaryQuery`, `IEmailService`, `MaintenanceRunner` | Inviare una volta al giorno dopo `SummaryHourUtc` a `SummaryRecipient` con provider Console o SMTP | Inviare prima dell'orario configurato; inviare due volte nello stesso processo nella stessa giornata | Lo stato "una volta al giorno" è in memoria/per processo: un restart può ripetere l'invio (persistenza scheduler scelta futura separata); titolo e nome assegnatario sono HTML-encoded; prima/dopo `SummaryHourUtc`, stessa giornata, giorno successivo, errore SMTP con retry e assenza di segreti nei log coperti a unità | A-U, M |
+| Configurazione e ciclo | `DailyMaintenanceWorker`, `--run-once`, `WorkerOptions` | Loop con `PeriodicTimer`; `--run-once` esegue un ciclo ed esce; errori loggati senza fermare il loop; `--run-once` termina in errore se l'invio non riesce | Nessuna route o endpoint per pilotare il Worker | `InactiveTicketDays`, `SummaryHourUtc`, `CheckIntervalMinutes` non hanno validazione esplicita; `MaintenanceRunner` usa `IDateTimeProvider`; `--run-once` coperto a unità per successo, orario e propagazione errore; errori del loop loggati e ritentati | A-U, M |
 
 ## Bug e gap rilevati
 
@@ -271,11 +290,24 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   `fix(assets): validate purchase date with application clock`,
   `fix(dashboard): validate inactive days parameter` e
   `fix(audit): prevent pagination skip overflow`.
-- **Ancora aperti:** casi limite del Worker (cutoff auto-close, `DisableAutoClose`,
-  esclusione `Closed`, seconda esecuzione, audit con attore nullo, note automatiche,
-  orario riepilogo, errore SMTP e retry, `--run-once` in errore, `DateTimeOffset.UtcNow`,
-  HTML non codificato, note di risoluzione potenzialmente sovrascritte e stato giornaliero
-  solo in memoria).
+- **Worker:** coperto dal commit `test(worker): cover maintenance boundaries`. La suite
+  automatica verifica auto-close abilitato/disabilitato, ticket esattamente sul cutoff e
+  oltre il cutoff, esclusione dei `Closed`, seconda esecuzione senza duplicazioni, audit
+  con attore di sistema, note automatiche aggiunte solo se necessarie e preservazione
+  delle note esistenti su ticket `Resolved` e riaperti, invio prima/dopo
+  `SummaryHourUtc`, una sola esecuzione nella stessa giornata del processo, giorno
+  successivo, errore SMTP con retry al ciclo successivo, encoding HTML di titolo e nome
+  assegnatario, log senza segreti né contenuto utente, comportamento di `--run-once` e
+  gestione dell'errore nel loop. I fix separati sono
+  `fix(worker): use application clock in maintenance runner`,
+  `fix(tickets): preserve resolution notes on auto close` e
+  `fix(worker): encode user content in summary html`; il refactor è
+  `refactor(worker): make run-once and loop execution testable`.
+- **Ancora aperti:** frontend senza test automatici né suite E2E (B-03), pagina pubblica
+  `/register` e gestione utenti Admin dedicata (B-05), conferma esterna dei log Worker su
+  Render. Lo stato "una volta al giorno" del Worker è in memoria e quindi per processo: un
+  restart può ripetere l'invio; la persistenza dello scheduler resta una scelta futura
+  separata e non è stata introdotta alcuna tabella di stato Worker.
 
 ### B-05 - Funzionalità mancanti per usare tutto dal frontend (priorità media)
 
@@ -303,8 +335,8 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   riuscite, lista Audit Admin ancora popolata dalla directory utenti.
 
 Questi elementi restano manuali finché non saranno aggiunti test frontend, E2E e job CI
-dedicati. I confini di autenticazione, ticket, allegati, asset, dashboard e audit indicati
-sopra sono invece ora coperti dalle suite automatiche `Helpdesk.UnitTests` e
+dedicati. I confini di autenticazione, ticket, allegati, asset, dashboard, audit e Worker
+indicati sopra sono invece ora coperti dalle suite automatiche `Helpdesk.UnitTests` e
 `Helpdesk.IntegrationTests`. Lo smoke test locale di questo step ha verificato 47
 controlli sui flussi asset, dashboard e audit, oltre al Worker `--run-once` con la query
 dashboard validata.

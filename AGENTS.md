@@ -592,20 +592,40 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 ## 11. Worker Service
 
 - `DailyMaintenanceWorker` è un `BackgroundService` con `PeriodicTimer`.
-- La logica vera sta in `MaintenanceRunner`, riusata anche da `--run-once`.
+- La logica vera sta in `MaintenanceRunner`, riusata anche da `--run-once` tramite
+  `WorkerRunOnce.RunAsync`.
+- `MaintenanceRunner` legge il tempo da `IDateTimeProvider`, non da
+  `DateTimeOffset.UtcNow`, così i confini temporali sono testabili con un clock fisso.
 - Con `Worker:Enabled=true` l'API registra `MaintenanceRunner` e
   `DailyMaintenanceWorker` in-process: è la modalità usata dal singolo Web Service Render.
   Il Worker standalone resta disponibile per l'esecuzione locale.
-- Nel Worker hosted nell'API non esiste un utente HTTP: `HttpContextCurrentUserService`
-  restituisce valori nulli e gli eventi di audit hanno attore nullo. È accettabile per le
-  operazioni di sistema.
+- Il Worker standalone usa `SystemCurrentUserService`: gli eventi di audit hanno
+  `ActorUserId=null` e `ActorEmail=system@helpdesk.local`. Nel Worker hosted nell'API non
+  esiste un `HttpContext`: `HttpContextCurrentUserService` restituisce valori nulli e
+  l'audit ha attore nullo. È accettabile per le operazioni di sistema.
 - Su Render free il servizio va in standby dopo 15 minuti: il Worker non è continuo.
   `.github/workflows/worker-heartbeat.yml` lo risveglia ogni giorno alle 08:00 UTC tramite
   `/health` e `Worker:RunOnStartup=true`.
 - Ogni ciclo:
-  1. chiude i ticket inattivi da più di `Worker:InactiveTicketDays` (default 30), salvo
-     `DisableAutoClose`;
-  2. invia il riepilogo giornaliero una volta al giorno dopo `Worker:SummaryHourUtc`.
+  1. chiude i ticket non `Closed` con `LastActivityAtUtc < now - InactiveTicketDays`
+     (default 30), salvo `DisableAutoClose`; un ticket esattamente sul cutoff non viene
+     chiuso e i ticket già `Closed` sono esclusi;
+  2. invia il riepilogo giornaliero quando `now.Hour >= Worker:SummaryHourUtc` e non è già
+     stato inviato nella stessa giornata UTC del processo.
+- La chiusura automatica è idempotente: una seconda esecuzione non richiude né registra
+  nuovi eventi di audit. Le note automatiche vengono aggiunte solo quando
+  `ResolutionNotes` è vuoto; le note di risoluzione già presenti (anche su ticket
+  `Resolved` o riaperti) non vengono sovrascritte. L'audit `TicketStatusChanged` usa
+  `reason=inactive` e l'attore di sistema disponibile.
+- Il riepilogo HTML codifica con `WebUtility.HtmlEncode` i valori controllati dagli utenti
+  (titolo, nome assegnatario, oltre a priorità e stato). Se l'invio fallisce l'eccezione si
+  propaga al chiamante: nel loop `DailyMaintenanceWorker` viene loggata senza fermare il
+  servizio e il ciclo successivo ritenta, perché lo stato non viene marcato come inviato;
+  in `--run-once` l'eccezione termina il processo in errore e il messaggio di completamento
+  non viene scritto.
+- **Limite noto:** il vincolo "una volta al giorno" è solo in memoria, quindi per processo.
+  Un restart del processo può ripetere l'invio. Non esiste una tabella di stato Worker in
+  questo step; la persistenza dello scheduler resta una scelta futura separata.
 - Un errore in un ciclo viene loggato e non deve fermare il servizio.
 - Il Worker non ha un utente HTTP: usa `SystemCurrentUserService`.
 - Riusa command e query CQRS; non scrivere SQL o accessi diretti al DbContext.
@@ -616,7 +636,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   `Email:Smtp:*`. I segreti stanno solo in user-secrets o variabili d'ambiente.
 - Un errore o timeout SMTP viene loggato senza corpo email, password o token; il loop del
   Worker continua e ritenta al ciclo successivo. `--run-once` termina in errore se l'invio
-  non riesce.
+  non riesce. `MaintenanceRunner` e `DailyMaintenanceWorker` loggano solo metadati
+  operativi, non il corpo del riepilogo né contenuti utente; `SmtpEmailService` non logga
+  credenziali e i suoi errori di configurazione non includono password.
 - Opzioni in `WorkerOptions` e `src/Helpdesk.Worker/appsettings.json`:
   `Enabled`, `InactiveTicketDays`, `SummaryHourUtc`, `SummaryRecipient`, `RunOnStartup`,
   `CheckIntervalMinutes`, `DisableAutoClose`.
@@ -639,7 +661,15 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
 - I test email usano fake di `IEmailService` o verificano solo configurazione/composizione;
   non aprono connessioni SMTP reali.
-- Esegui sempre l'intera suite unitaria: attualmente 168 test, tutti verdi in Debug e Release.
+- I test del Worker coprono `MaintenanceRunner` con `IDateTimeProvider` e `IEmailService`
+  fake: auto-close abilitato/disabilitato, ticket esattamente sul cutoff e oltre il cutoff,
+  esclusione dei `Closed`, seconda esecuzione senza duplicazioni, audit con attore di
+  sistema, note automatiche aggiunte solo se necessarie e preservazione delle note
+  esistenti su ticket `Resolved` e riaperti, invio prima/dopo `SummaryHourUtc`, una sola
+  esecuzione nella stessa giornata del processo, giorno successivo, errore SMTP con retry
+  al ciclo successivo, encoding HTML di titolo e nome assegnatario, log senza segreti né
+  contenuto utente, comportamento di `--run-once` e gestione dell'errore nel loop.
+- Esegui sempre l'intera suite unitaria: attualmente 188 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -681,7 +711,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **168 test unitari + 113 test di integrazione**, tutti verdi.
+- Stato attuale: **188 test unitari + 113 test di integrazione**, tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
   61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
   integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
@@ -691,10 +721,12 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   `docs/user-flow-verification.md`.
 - Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
   - il frontend non ha ancora test automatici né suite E2E;
-  - copertura API completa su autenticazione, ticket, allegati, asset, dashboard e audit;
-    restano da coprire i casi limite del Worker;
   - mancano la pagina pubblica `/register` e una gestione utenti Admin dedicata senza
-    token.
+    token;
+  - lo stato "una volta al giorno" del Worker è per processo: un restart può ripetere
+    l'invio e la persistenza dello scheduler resta una scelta futura separata;
+  - il ciclo del Worker live su Render non è confermato nei log perché non c'è accesso al
+    pannello o alle API Render.
   Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
   in `Ticket.AddComment`; i commenti sui ticket chiusi sono rifiutati con `400 Bad Request`
   senza modificare timestamp, commenti o audit.
@@ -714,6 +746,16 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   and serial numbers`, `fix(assets): validate purchase date with application clock`,
   `fix(dashboard): validate inactive days parameter` e `fix(audit): prevent pagination skip
   overflow`. I vincoli univoci PostgreSQL su asset tag e seriale sono stati mantenuti.
+  Nel commit `test(worker): cover maintenance boundaries` è stata completata la copertura
+  dei confini del Worker con `IDateTimeProvider` e `IEmailService` fake. I fix separati
+  sono `fix(worker): use application clock in maintenance runner`,
+  `fix(tickets): preserve resolution notes on auto close` e
+  `fix(worker): encode user content in summary html`; il refactor di testabilità è
+  `refactor(worker): make run-once and loop execution testable`. La chiusura automatica
+  non sovrascrive più le note esistenti, il riepilogo HTML codifica i valori utente e
+  l'errore SMTP viene ritentato al ciclo successivo; `--run-once` propaga l'errore. Lo
+  stato una-volta-al-giorno resta in memoria e quindi per processo: un restart può
+  ripetere l'invio, senza tabella di stato Worker in questo step.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
   frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
   inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
