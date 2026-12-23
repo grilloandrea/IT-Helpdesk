@@ -82,6 +82,11 @@
 
     private async Task SubmitAsync()
     {
+        if (_submitting)
+        {
+            return;
+        }
+
         _submitting = true;
         _error = null;
         _fieldErrors = NoFieldErrors;
