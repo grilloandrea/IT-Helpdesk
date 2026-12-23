@@ -367,9 +367,14 @@ Tutto viene scoperto per assembly scanning (`AddApplication`, `AddInfrastructure
   - è idempotente se lo stato non cambia;
   - un ticket `Closed` non può essere modificato;
   - `Resolved` e `Closed` richiedono note di risoluzione (esistenti o passate).
-- `AddComment` crea il commento e aggiorna l'attività.
+- `AddComment` crea il commento e aggiorna l'attività, ma rifiuta i ticket `Closed`.
 - `AddAttachment` registra un `TicketAttachment`, aggiorna l'attività e rifiuta i ticket
   `Closed`.
+- Un ticket `Closed` è di sola lettura: non accetta commenti, allegati, assegnazioni o
+  cambi di stato (una richiesta di stato uguale a `Closed` resta un no-op idempotente).
+  `AddComment`, `AddAttachment`, `AssignTo` e `ChangeStatus` lanciano `DomainException`,
+  che il middleware traduce in `400 Bad Request` senza modificare il ticket né registrare
+  eventi di audit.
 - Ogni interazione aggiorna `UpdatedAtUtc` e `LastActivityAtUtc` tramite `Touch`.
 - Il Worker usa `LastActivityAtUtc` per la chiusura automatica.
 
@@ -507,7 +512,9 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   controlli client non sostituiscono mai le regole del server.
 - Assegnazione, cambio stato (con note di risoluzione quando richieste) e upload allegati
   sono mostrati solo ad Admin/Tecnico o ai ruoli autorizzati; il server ricontrolla
-  comunque ruoli, visibilità e stato del ticket (un ticket chiuso è di sola lettura).
+  comunque ruoli, visibilità e stato del ticket (un ticket chiuso è di sola lettura:
+  commenti, allegati, assegnazioni e cambi di stato sono rifiutati dal dominio con
+  `400 Bad Request`).
 - Inventario asset con filtri server-side (`status`, `category`, `assignedToMe`, `search`),
   dettaglio, creazione Admin, assegnazione/rimozione e cambio stato per Admin/Tecnico.
   UtenteBase vede solo i propri asset e ha una vista di sola lettura; un asset dismesso è
@@ -607,7 +614,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
 - I test email usano fake di `IEmailService` o verificano solo configurazione/composizione;
   non aprono connessioni SMTP reali.
-- Esegui sempre l'intera suite unitaria: attualmente 61 test, tutti verdi in Debug e Release.
+- Esegui sempre l'intera suite unitaria: attualmente 65 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -620,8 +627,10 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - All'avvio la fixture ricrea lo schema `public`, applica le migrazioni e carica il seed demo.
 - I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
   token, visibilità ticket/asset per ruolo, elenco utenti e filtro `role` per Admin/Tecnico,
-  flusso ticket, upload/elenco/download degli allegati, audit trail (eventi, filtri,
-  paginazione, autorizzazioni, assenza di segreti),
+  flusso ticket, immutabilità dei ticket `Closed` (commenti rifiutati per proprietario,
+  Tecnico, Admin e altro UtenteBase, commento vuoto, lunghezza massima, ticket inesistente
+  e assenza di effetti collaterali), upload/elenco/download degli allegati, audit trail
+  (eventi, filtri, paginazione, autorizzazioni, assenza di segreti),
   CORS (origine frontend ammessa e origine sconosciuta non ammessa), autorizzazione per
   ruolo e principali errori HTTP. I test email sono unitari: la suite di integrazione usa
   il provider Console e non invia email reali.
@@ -631,16 +640,15 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **61 test unitari + 41 test di integrazione**, tutti verdi.
-  Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, entrambe
-  le suite, `dotnet format` pulito su soluzione e progetto di integrazione, smoke test
-  API locale con 22 controlli, Worker `--run-once` (3 ticket inattivi chiusi e riepilogo
-  Console inviato) e smoke frontend dei ruoli demo Anonimo, UtenteBase, Tecnico e Admin.
+- Stato attuale: **65 test unitari + 50 test di integrazione**, tutti verdi.
+  Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
+  61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
+  integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
+  inattivi chiusi e riepilogo Console inviato) e smoke frontend dei ruoli demo Anonimo,
+  UtenteBase, Tecnico e Admin.
   La matrice completa per ruolo, endpoint, route, casi limite e copertura è in
   `docs/user-flow-verification.md`.
 - Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
-  - un ticket `Closed` accetta ancora commenti via API (`Ticket.AddComment` non lo
-    rifiuta), anche se la UI li nasconde;
   - il Tecnico può assegnare un asset a qualunque utente via API, ma in
     `AssetDetail.razor` vede solo i Tecnici perché usa `GET /api/users`; serve un elenco
     assegnatari dedicato senza riaprire la directory utenti;
@@ -649,6 +657,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
     allegati ai limiti, audit e casi limite del Worker;
   - mancano la pagina pubblica `/register` e una gestione utenti Admin dedicata senza
     token.
+  Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
+  in `Ticket.AddComment`; i commenti sui ticket chiusi sono rifiutati con `400 Bad Request`
+  senza modificare timestamp, commenti o audit.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
   frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
   inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni

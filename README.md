@@ -298,7 +298,10 @@ Pagine disponibili:
 
 Azioni disponibili:
 
-- aggiunta di commenti per proprietario, tecnico e Admin, nascosta sui ticket chiusi;
+- aggiunta di commenti per proprietario, tecnico e Admin, nascosta sui ticket chiusi:
+  un ticket chiuso è di sola lettura anche lato API e commenti, allegati, assegnazioni o
+  cambi di stato vengono rifiutati dal dominio con `400 Bad Request` senza effetti
+  collaterali né eventi di audit;
 - assegnazione a un tecnico e cambio stato solo per Admin e Tecnico, con note di
   risoluzione richieste per passare a “Risolto” o “Chiuso”;
 - upload, elenco e download degli allegati: il limite è 10 MB e l'allowlist di estensioni
@@ -412,7 +415,7 @@ su visibilità e operazioni consentite.
 | POST | `/api/tickets` | Tutti | Apre un ticket |
 | PUT | `/api/tickets/{id}/assign` | Admin, Tecnico | Assegna a un tecnico |
 | PUT | `/api/tickets/{id}/status` | Admin, Tecnico | Cambia stato / note risoluzione |
-| POST | `/api/tickets/{id}/comments` | Proprietario, Tecnico, Admin | Aggiunge commento |
+| POST | `/api/tickets/{id}/comments` | Proprietario, Tecnico, Admin | Aggiunge commento (solo ticket non chiusi) |
 | GET | `/api/tickets/{id}/attachments` | Proprietario, Tecnico, Admin | Elenco metadati degli allegati |
 | POST | `/api/tickets/{id}/attachments` | Proprietario, Tecnico, Admin | Carica un allegato (multipart, max 10 MB) |
 | GET | `/api/tickets/{id}/attachments/{attachmentId}/download` | Proprietario, Tecnico, Admin | Download autorizzato dell'allegato |
@@ -655,16 +658,17 @@ dotnet test ITHelpdesk.sln -c Release
 dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
-La build deve restare a **0 errori e 0 warning**. La verifica finale del 3 dicembre 2026
-ha prodotto **61 test unitari + 41 test di integrazione** verdi, format pulito, smoke test
+La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
+prodotto **65 test unitari + 50 test di integrazione** verdi, format pulito, smoke test
 API locale con **22 controlli superati**, Worker `--run-once` e frontend verificati su
-login, ticket, asset, dashboard e audit.
+login, ticket, asset, dashboard e audit, più smoke test manuale del ticket chiuso in sola
+lettura (API `400` per proprietario, Tecnico e Admin, dettaglio frontend senza form di
+commento o allegato).
 
 La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono in
-[`docs/user-flow-verification.md`](docs/user-flow-verification.md): build Release con
-0 errori e 0 warning, **61 test unitari + 41 test di integrazione** superati, format
-pulito, smoke test API locale **22/22**, Worker `--run-once` e smoke frontend dei tre
-ruoli. La matrice registra anche i bug e i gap di copertura ancora aperti.
+[`docs/user-flow-verification.md`](docs/user-flow-verification.md): baseline con 61 test
+unitari + 41 di integrazione, aggiornata con la correzione dei commenti sui ticket chiusi
+(B-01) e i nuovi test. La matrice registra anche i bug e i gap di copertura ancora aperti.
 
 ### Test unitari
 
@@ -709,7 +713,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **61 test unitari + 41 test di integrazione**, tutti verdi.
+Stato attuale: **65 test unitari + 50 test di integrazione**, tutti verdi.
 
 ---
 

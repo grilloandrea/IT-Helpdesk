@@ -57,6 +57,39 @@ public class TicketTests
     }
 
     [Fact]
+    public void ClosedTicket_CannotReceiveComments()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+        ticket.AddComment(UserId, "Ho riprovato, stesso errore.", Now.AddMinutes(30));
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(2));
+        var updatedAt = ticket.UpdatedAtUtc;
+        var lastActivityAt = ticket.LastActivityAtUtc;
+
+        var exception = Assert.Throws<DomainException>(() =>
+            ticket.AddComment(UserId, "Commento tardivo.", Now.AddHours(3)));
+
+        Assert.Equal("Non è possibile commentare un ticket chiuso.", exception.Message);
+        Assert.Single(ticket.Comments);
+        Assert.Equal(updatedAt, ticket.UpdatedAtUtc);
+        Assert.Equal(lastActivityAt, ticket.LastActivityAtUtc);
+    }
+
+    [Fact]
+    public void ClosedTicket_CannotBeAssigned()
+    {
+        var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);
+        ticket.ChangeStatus(TicketStatus.Resolved, Now.AddHours(1), "Risolto.");
+        ticket.ChangeStatus(TicketStatus.Closed, Now.AddHours(2));
+        var updatedAt = ticket.UpdatedAtUtc;
+
+        Assert.Throws<DomainException>(() => ticket.AssignTo(Guid.NewGuid(), Now.AddHours(3)));
+
+        Assert.Null(ticket.AssignedToUserId);
+        Assert.Equal(updatedAt, ticket.UpdatedAtUtc);
+    }
+
+    [Fact]
     public void ClosedTicket_CannotBeChanged()
     {
         var ticket = Ticket.Create("VPN non funziona", "Errore di autenticazione.", TicketPriority.High, UserId, Now);

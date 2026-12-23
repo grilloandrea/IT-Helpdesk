@@ -112,6 +112,11 @@ public class Ticket : Entity
 
     public TicketComment AddComment(Guid authorUserId, string body, DateTimeOffset now)
     {
+        if (Status is TicketStatus.Closed)
+        {
+            throw new DomainException("Non è possibile commentare un ticket chiuso.");
+        }
+
         if (string.IsNullOrWhiteSpace(body))
         {
             throw new DomainException("Il commento non può essere vuoto.");

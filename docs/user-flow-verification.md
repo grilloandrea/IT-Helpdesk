@@ -9,6 +9,14 @@ Questa è una fotografia della baseline: **nessun codice applicativo è stato co
 questo step**. I bug trovati sono registrati nella sezione "Bug e gap rilevati" e saranno
 affrontati negli step successivi.
 
+**Aggiornamento successivo:** il bug B-01 è stato risolto nel commit
+`fix(tickets): make closed tickets read-only`. L'invariante vive in `Ticket.AddComment`:
+un ticket `Closed` rifiuta commenti, allegati, assegnazioni e cambi di stato con
+`400 Bad Request` (ProblemDetails) senza modificare `UpdatedAtUtc`/`LastActivityAtUtc`,
+senza creare commenti e senza registrare eventi di audit. La suite attuale conta
+**65 test unitari + 50 test di integrazione**; le righe della matrice sotto sono aggiornate
+per riflettere la copertura del flusso corretto.
+
 ## Esito della baseline
 
 Ambiente: Windows, .NET SDK `11.0.100` con target `net10.0`, PostgreSQL 18 locale attivo.
@@ -69,7 +77,7 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
 | Autenticazione e profilo | `/login`, `/account`; `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me` | Login, refresh, logout, lettura del proprio profilo | Creazione di utenti con ruolo elevato; `GET /api/users` | Sessione in `sessionStorage`; scadenza e refresh automatico coperti solo indirettamente | A-I, M |
-| Ticket proprietario | `/tickets`, `/tickets/new`, `/tickets/{id}`; `GET/POST /api/tickets`, `GET /api/tickets/{id}`, `POST /api/tickets/{id}/comments` | Vedere solo i propri ticket, crearne di nuovi, leggere il dettaglio, commentare i propri ticket non chiusi | Assegnare (`403`), cambiare stato (`403`), vedere ticket altrui (`403`) | La UI nasconde i commenti sui ticket chiusi, ma l'API accetta ancora commenti su ticket `Closed` (vedi B-01); filtri, ricerca, limiti 200 e commenti vuoti/lunghi non coperti sistematicamente | A-I, M |
+| Ticket proprietario | `/tickets`, `/tickets/new`, `/tickets/{id}`; `GET/POST /api/tickets`, `GET /api/tickets/{id}`, `POST /api/tickets/{id}/comments` | Vedere solo i propri ticket, crearne di nuovi, leggere il dettaglio, commentare i propri ticket non chiusi | Assegnare (`403`), cambiare stato (`403`), vedere ticket altrui (`403`), commentare un ticket chiuso (`400` senza effetti collaterali) | La UI nasconde i commenti sui ticket chiusi e l'API li rifiuta nel dominio (B-01 risolto); commenti vuoti/lunghi, lunghezza massima 4000, ticket inesistente e assenza di effetti collaterali coperti a integrazione; filtri, ricerca e limiti 200 non coperti sistematicamente | A-I, M |
 | Allegati | `/api/tickets/{id}/attachments`, `/api/tickets/{id}/attachments/{attachmentId}/download` | Caricare, elencare e scaricare allegati dei propri ticket | Allegati di ticket altrui (`403`) | Upload su ticket chiuso rifiutato dal dominio, ma non coperto a livello HTTP; file esattamente 10 MB, MIME/estensioni complete, file vuoto HTTP, file fisico mancante e cleanup dopo errore non coperti a livello integrazione | A-U, A-I (parziale), M |
 | Asset | `/assets`, `/assets/{id}`; `GET /api/assets`, `GET /api/assets/{id}` | Vedere solo gli asset assegnati a sé e il relativo dettaglio; vista di sola lettura | Creare asset (`403`), assegnare/rimuovere assegnazione/cambiare stato (`403`), vedere asset non assegnati a sé (`403`) | Filtri e ricerca non coperti; asset dismesso assegnato all'utente non verificato manualmente | A-I, M |
 | Utenti | `GET /api/users` | Nessuna | `403` | Restrizione verificata a livello integrazione | A-I |
@@ -92,7 +100,7 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
 | Autenticazione e profilo | `/login`, `/account`; endpoint auth | Login, refresh, logout, profilo | Creazione asset, audit | — | A-I, M |
-| Ticket | `/tickets`, `/tickets/new`, `/tickets/{id}`; `GET/POST /api/tickets`, `GET /api/tickets/{id}`, `PUT /api/tickets/{id}/assign`, `PUT /api/tickets/{id}/status`, `POST /api/tickets/{id}/comments` | Vedere tutta la coda; creare ticket; commentare (anche ticket chiusi via API: B-01); assegnare a un Tecnico; cambiare stato con note quando richieste | Accedere all'audit (`403`); creare asset (`403`); assegnare a utenti non Tecnici (errore di dominio); modificare ticket chiusi | Filtri combinati, ricerca case-insensitive, `assignedToMe`, assegnazione a utente inesistente/non Tecnico, no-op, riaperture e note di risoluzione non sono coperti sistematicamente; commento su ticket chiuso è un bug | A-U, A-I (flusso base), M |
+| Ticket | `/tickets`, `/tickets/new`, `/tickets/{id}`; `GET/POST /api/tickets`, `GET /api/tickets/{id}`, `PUT /api/tickets/{id}/assign`, `PUT /api/tickets/{id}/status`, `POST /api/tickets/{id}/comments` | Vedere tutta la coda; creare ticket; commentare i ticket non chiusi; assegnare a un Tecnico; cambiare stato con note quando richieste | Accedere all'audit (`403`); creare asset (`403`); assegnare a utenti non Tecnici (errore di dominio); modificare o commentare un ticket chiuso (`400` senza effetti collaterali) | Filtri combinati, ricerca case-insensitive, `assignedToMe`, assegnazione a utente inesistente/non Tecnico, no-op, riaperture e note di risoluzione non sono coperti sistematicamente; commento su ticket chiuso rifiutato dal dominio e coperto a integrazione | A-U, A-I (flusso base e chiuso), M |
 | Allegati | `/api/tickets/{id}/attachments*` | Elencare e scaricare allegati di qualunque ticket; caricare su ticket non chiusi | Allegati su ticket chiuso (dominio), ticket inesistente (`404`) | Manca copertura HTTP per upload su ticket chiuso, file vuoto, 10 MB esatti, tutti i MIME e attachmentId di altro ticket | A-I (parziale), A-U, M |
 | Asset | `/assets`, `/assets/{id}`; `GET /api/assets`, `GET /api/assets/{id}`, `PUT /api/assets/{id}/assign`, `PUT /api/assets/{id}/unassign`, `PUT /api/assets/{id}/status` | Vedere tutto l'inventario; assegnare a qualunque utente esistente via API; rimuovere assegnazione; cambiare stato tra Disponibile, In riparazione e Dismesso | Creare asset (`403`); impostare lo stato `Assigned` tramite endpoint stato (validazione) | La pagina `/assets/{id}` usa `GET /api/users`, che per il Tecnico restituisce solo Tecnici: il dropdown non mostra gli UtenteBase che l'API accetta (vedi B-02); transizioni asset e duplicati non coperti | A-I (visibilità), A-U (dominio), M |
 | Utenti | `GET /api/users` | Vedere solo i Tecnici, anche con filtro `role`; nessun accesso a directory completa | `role=Admin` e `role=UtenteBase` restituiscono elenco vuoto; `UtenteBase` non può accedere | Restrizione appena coperta da 3 test di integrazione; non esiste pagina frontend dedicata | A-I |
@@ -105,7 +113,7 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
 | Autenticazione e profilo | `/login`, `/account`; endpoint auth | Login, refresh, logout, profilo; creare utenti con ruolo elevato tramite `POST /api/auth/register` | — | Non esiste una gestione utenti Admin dedicata: per creare Tecnici/Admin senza Swagger non c'è una pagina frontend; `/api/auth/register` restituisce e persiste token per il nuovo utente | A-I (parziale), M |
-| Ticket | Tutte le route/endpoint ticket, inclusi assegnazione e cambio stato | Tutte le operazioni del Tecnico, più visibilità completa | Nessuna sugli endpoint ticket | Stesso bug B-01 sui commenti ai ticket chiusi via API; filtri, note, transizioni e chiusura non coperti sistematicamente | A-I, M |
+| Ticket | Tutte le route/endpoint ticket, inclusi assegnazione e cambio stato | Tutte le operazioni del Tecnico, più visibilità completa sui ticket non chiusi | Commentare o modificare un ticket chiuso (`400` senza effetti collaterali) | Commento su ticket chiuso rifiutato dal dominio (B-01 risolto) e coperto a integrazione; filtri, note, transizioni e chiusura non coperti sistematicamente | A-I, M |
 | Allegati | `/api/tickets/{id}/attachments*` | Elenco, upload e download su qualunque ticket non chiuso | Upload su ticket chiuso | Stessi gap di copertura del Tecnico | A-I (parziale), M |
 | Asset | `/assets`, `/assets/new`, `/assets/{id}`; `GET/POST /api/assets`, `PUT /api/assets/{id}/assign`, `PUT /api/assets/{id}/unassign`, `PUT /api/assets/{id}/status` | Vedere tutto; creare asset; assegnare a qualunque utente; rimuovere assegnazione; cambiare stato; dropdown assegnatari con tutti gli utenti | Stato `Assigned` tramite endpoint stato | Duplicati asset tag/seriale possono arrivare al vincolo PostgreSQL e diventare `500`; `SerialNumber` di soli spazi viene salvato come stringa vuota; validazione `PurchaseDate` usa `DateTime.UtcNow`; nessun test integrazione per creazione riuscita Admin, filtri, transizioni e duplicati | A-I (solo creazione non Admin/input invalido/visibilità), A-U (dominio), M |
 | Utenti | `GET /api/users` | Elenco completo e filtro `role`; usato dalla pagina Audit per il filtro attore | Nessuna | Non esiste pagina `/users` o `/admin/users`; manca creazione amministrativa senza token | A-I, M (indiretto) |
@@ -124,9 +132,20 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 
 ## Bug e gap rilevati
 
-### B-01 - I ticket `Closed` accettano ancora commenti via API (priorità alta)
+### B-01 - I ticket `Closed` accettano ancora commenti via API (priorità alta) - RISOLTO
 
-- **Comportamento osservato:** nella UI il ticket chiuso mostra l'avviso di sola lettura e
+- **Stato:** risolto nel commit `fix(tickets): make closed tickets read-only`.
+- **Correzione:** `Ticket.AddComment` rifiuta i ticket `Closed` con `DomainException`
+  ("Non è possibile commentare un ticket chiuso."); il middleware la traduce in
+  `400 Bad Request` ProblemDetails. Il rifiuto avviene prima di aggiungere commenti,
+  audit o salvare, quindi `UpdatedAtUtc`, `LastActivityAtUtc`, commenti e audit restano
+  invariati. I commenti sui ticket non chiusi restano consentiti secondo visibilità.
+- **Test aggiunti:** dominio (`ClosedTicket_CannotReceiveComments`,
+  `ClosedTicket_CannotBeAssigned`), handler applicativo (rifiuto senza `Add`, audit o
+  `SaveChangesAsync`) e integrazione per proprietario, Tecnico, Admin e altro UtenteBase,
+  commento vuoto, lunghezza massima 4000/4001, ticket inesistente e assenza di effetti
+  collaterali.
+- **Comportamento baseline osservato:** nella UI il ticket chiuso mostra l'avviso di sola lettura e
   nasconde il form commenti. Una chiamata diretta `POST /api/tickets/{id}/comments` su un
   ticket `Closed` ha restituito **`201 Created`**: i commenti sono passati da 1 a 2 e sia
   `updatedAtUtc` sia `lastActivityAtUtc` sono cambiati. Riprodotto in baseline su un ticket
@@ -172,7 +191,9 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 - **Ticket:** non coperti filtri singoli/combinati, ricerca case-insensitive,
   `assignedToMe`, assegnazione a utente inesistente/non Tecnico, assegnazione su chiuso,
   note obbligatorie Resolved/Closed, no-op e riaperture; manca un test che dimostri
-  l'assenza di effetti collaterali e audit ingannevoli in tutti i casi negati.
+  l'assenza di effetti collaterali e audit ingannevoli in tutti i casi negati. Il commento
+  su ticket chiuso è ora coperto per ruoli, validazione, 404 e assenza di effetti
+  collaterali; restano scoperti gli altri casi negati elencati.
 - **Allegati:** non coperti file vuoto via HTTP, esattamente 10 MB, 10 MB + 1 già coperto,
   tutte le estensioni/MIME, ticket chiuso, `attachmentId` di altro ticket, file fisico
   mancante e autorizzazioni di upload/list/download in modo sistematico.
