@@ -22,6 +22,47 @@ public class AssetTests
     }
 
     [Fact]
+    public void Create_ShouldTrimValuesAndNormalizeBlankOptionalFieldsToNull()
+    {
+        var asset = Asset.Create(
+            "  lap-200  ",
+            "  Dell Latitude  ",
+            AssetCategory.Laptop,
+            "   ",
+            string.Empty,
+            " \t ",
+            null,
+            Now);
+
+        Assert.Equal("LAP-200", asset.AssetTag);
+        Assert.Equal("Dell Latitude", asset.Name);
+        Assert.Null(asset.Manufacturer);
+        Assert.Null(asset.Model);
+        Assert.Null(asset.SerialNumber);
+        Assert.Null(asset.PurchaseDate);
+    }
+
+    [Fact]
+    public void Create_ShouldTrimNonBlankOptionalFields()
+    {
+        var purchaseDate = new DateOnly(2025, 12, 31);
+        var asset = Asset.Create(
+            "lap-201",
+            "Dell Latitude",
+            AssetCategory.Laptop,
+            "  Dell  ",
+            "  Latitude  ",
+            "  SN-201  ",
+            purchaseDate,
+            Now);
+
+        Assert.Equal("Dell", asset.Manufacturer);
+        Assert.Equal("Latitude", asset.Model);
+        Assert.Equal("SN-201", asset.SerialNumber);
+        Assert.Equal(purchaseDate, asset.PurchaseDate);
+    }
+
+    [Fact]
     public void AssignTo_ShouldSetStatusAndAssignmentDate()
     {
         var asset = NewLaptop();

@@ -50,13 +50,16 @@ public class Asset : Entity
         AssetTag = assetTag.Trim().ToUpperInvariant();
         Name = name.Trim();
         Category = category;
-        Manufacturer = manufacturer?.Trim();
-        Model = model?.Trim();
-        SerialNumber = serialNumber?.Trim();
+        Manufacturer = NormalizeOptional(manufacturer);
+        Model = NormalizeOptional(model);
+        SerialNumber = NormalizeOptional(serialNumber);
         PurchaseDate = purchaseDate;
         Status = AssetStatus.Available;
         CreatedAtUtc = now;
     }
+
+    private static string? NormalizeOptional(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     public static Asset Create(
         string assetTag,
