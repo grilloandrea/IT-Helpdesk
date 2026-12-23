@@ -1,3 +1,4 @@
+using FluentValidation;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Application.Common.Models;
 using Helpdesk.Application.Dashboard.Dtos;
@@ -13,6 +14,18 @@ namespace Helpdesk.Application.Dashboard.Queries.GetDashboardSummary;
 /// sent from the Worker Service.
 /// </summary>
 public sealed record GetDashboardSummaryQuery(int InactiveDays = 30) : IRequest<DailySummaryDto>;
+
+public sealed class GetDashboardSummaryQueryValidator : AbstractValidator<GetDashboardSummaryQuery>
+{
+    public const int MaxInactiveDays = 3650;
+
+    public GetDashboardSummaryQueryValidator()
+    {
+        RuleFor(x => x.InactiveDays)
+            .InclusiveBetween(1, MaxInactiveDays)
+            .WithMessage($"Il numero di giorni di inattività deve essere compreso tra 1 e {MaxInactiveDays}.");
+    }
+}
 
 public sealed class GetDashboardSummaryQueryHandler(
     IApplicationDbContext dbContext,
