@@ -750,6 +750,10 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   - smoke test locale della registrazione pubblica (14 controlli API) e del frontend;
   - smoke test locale della gestione utenti Admin (29 controlli API, incluso Swagger) e del
     frontend;
+  - verifica finale end-to-end del 23 dicembre 2026: smoke API locale (117 controlli),
+    smoke frontend browser (80 controlli), smoke live non distruttivo sul deploy pubblico
+    (29 controlli), E2E ripetuta tre volte, migrazioni, seed idempotente e Worker
+    `--run-once`;
   - revisione visiva e rigenerazione degli screenshot;
   - workflow separato `worker-heartbeat.yml`, eseguito solo su schedule o
     `workflow_dispatch`.
@@ -879,6 +883,26 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
     pannello o alle API Render;
   - la suite E2E Playwright resta fuori da `ITHelpdesk.sln` ed è automatica in CI nel job
     dedicato; localmente resta opt-in e richiede PostgreSQL 18 e Chromium.
+  - Verifica finale del 23 dicembre 2026 (commit `07f3600`, eseguita da zero): restore,
+    build Release **0 errori/0 warning**, **212 unitari + 143 bUnit + 133 integrazione +
+    11 E2E** verdi, E2E ripetuta **tre volte consecutive** senza flakiness, `dotnet format`
+    pulito su soluzione e progetti esterni, `dotnet ef migrations
+    has-pending-model-changes` senza modifiche pendenti, seed demo idempotente su due
+    avvii API, Worker `--run-once` eseguito due volte con uscita 0 e riepilogo Console,
+    smoke API locale con **117 controlli** (401/403, risorse altrui, ticket `Closed`, asset
+    `Retired`, duplicati, input ai limiti, refresh riutilizzato/scaduto/concorrente,
+    logout, download non autorizzato, nessun audit falso né file orfano), smoke frontend
+    browser con **80 controlli** (Anonimo, due UtenteBase distinti, Tecnico, Admin, route
+    negate, ticket chiuso, asset dismesso, logout, mobile) e smoke live non distruttivo
+    sul deploy pubblico con **29 controlli** (account `UtenteBase` temporaneo creato da
+    `/register`). Lo smoke live ha lasciato l'account `smoke-live-10ea1be34e@example.com`
+    e il ticket `e184a51c-aae4-4900-913c-314ef9ae5832`; una prima esecuzione interrotta da
+    un errore dello script di smoke aveva creato un ulteriore account
+    `smoke-live-*@example.com` e un ticket `Smoke live finale *` (nessun cleanup
+    disponibile). Lo smoke live completo con Admin non è stato eseguito perché non c'erano
+    credenziali Admin fuori dal repository; i log Render del Worker restano da confermare
+    esternamente. Lo screenshot `docs/swagger-overview.png` è stato rigenerato con
+    `GET /api/assets/assignees` e `POST /api/users`.
   Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
   in `Ticket.AddComment`; i commenti sui ticket chiusi sono rifiutati con `400 Bad Request`
   senza modificare timestamp, commenti o audit.
@@ -1176,6 +1200,18 @@ Limiti da non nascondere:
   Il 3 dicembre 2026 la stessa suite è stata rieseguita in locale contro il seed demo
   (22/22), insieme al Worker `--run-once` e al frontend (login, ticket, asset, dashboard,
   audit). Swagger UI e screenshot sono stati verificati e rigenerati sullo stato attuale.
+  Il 23 dicembre 2026 la verifica finale ha eseguito uno smoke live non distruttivo con un
+  account `UtenteBase` temporaneo creato da `/register` (nessuna credenziale Admin
+  disponibile fuori dal repository): 29 controlli superati su health, registrazione
+  pubblica, profilo, login, refresh/riuso, ticket, `403` per ruolo, logout e indipendenza
+  dispositivi. Residui sul deploy: account `smoke-live-10ea1be34e@example.com` e ticket
+  `e184a51c-aae4-4900-913c-314ef9ae5832`, più un account `smoke-live-*@example.com` e un
+  ticket `Smoke live finale *` creati da una prima esecuzione interrotta da un errore dello
+  script di smoke. Non esiste cleanup: questi dati restano nel database Neon di deploy.
+  Lo script completo `deploy/smoke-test.ps1` con Admin non è stato eseguito live in questa
+  verifica; i flussi equivalenti sono coperti dallo smoke API locale (117 controlli) e
+  dalle suite automatiche. Dopo il push del commit di documentazione va verificato
+  `/health` live.
 - Il ciclo Worker live va confermato nei log Render (`Worker avviato`, riepilogo Console):
   la verifica finale non ha accesso al pannello o alle API Render. L'heartbeat GitHub
   Actions risveglia il servizio e avvia il Worker in-process.
@@ -1186,5 +1222,11 @@ Limiti da non nascondere:
 ## 20. Idee future (solo se richieste)
 
 - Storage oggetti gratuito per allegati persistenti (R2/S3) e SMTP compatibile col piano free.
+- Persistenza dello stato dello scheduler Worker (una volta al giorno) per evitare invii
+  duplicati dopo un restart del processo.
+- Estensione della gestione utenti Admin con modifica ruoli, disattivazione o reset
+  password, in uno step separato con regole e test dedicati.
+- Conferma esterna dei log Worker su Render e monitoraggio del ciclo quando sarà
+  disponibile accesso al pannello o alle API Render.
 
 Ogni voce va implementata come unità logica separata, con test e commit dedicato.

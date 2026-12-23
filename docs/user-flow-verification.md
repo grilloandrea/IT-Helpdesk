@@ -161,6 +161,35 @@ integrazione per ogni ruolo creatore/creato, assenza di token e refresh token pe
 duplicati, input non validi e directory ticket/asset, e uno scenario E2E Admin che crea un
 Tecnico dalla UI e accede con il nuovo account.
 
+**Verifica finale end-to-end (23 dicembre 2026):** eseguita da zero sul commit `07f3600`
+con restore pulito, build Release **0 errori/0 warning**, **212 test unitari + 143 test
+frontend bUnit + 133 test di integrazione PostgreSQL + 11 test E2E Playwright** verdi. La
+suite E2E è stata ripetuta **tre volte consecutive** senza flakiness (11/11 in ogni
+esecuzione). `dotnet format --verify-no-changes` è pulito su `ITHelpdesk.sln`,
+`Helpdesk.IntegrationTests.csproj` e `Helpdesk.E2ETests.csproj`. `dotnet ef migrations
+has-pending-model-changes` non segnala modifiche pendenti. Il seed demo è stato verificato
+idempotente su due avvii consecutivi dell'API locale (utenti, ruoli, asset, ticket, audit
+e allegati invariati). Il Worker `--run-once` è stato eseguito due volte con uscita 0,
+riepilogo Console inviato e conteggi invariati. Lo smoke API locale ha superato **117
+controlli**, inclusi casi negativi: chiamate senza token (`401`), ruoli errati (`403`),
+ticket/asset/allegati di un altro utente, ticket `Closed` di sola lettura, asset `Retired`,
+duplicati utenti/asset/seriale, input ai limiti (email oltre 256, nome 101, password
+corta), refresh token riutilizzato, scaduto e concorrente (una sola rotazione), logout
+ripetuto e indipendenza dispositivi, download non autorizzato, `attachmentId` di altro
+ticket, assenza di eventi audit falsi e di file orfani. Lo smoke frontend browser ha
+superato **80 controlli** su Anonimo, due `UtenteBase` distinti, Tecnico, Admin, route
+negate con "Accesso negato" o messaggio di risorsa non disponibile senza pagine vuote,
+ticket chiuso e asset dismesso di sola lettura, logout con rimozione sessione e viewport
+mobile. Lo smoke live non distruttivo sul deploy pubblico ha superato **29 controlli** con
+un account `UtenteBase` temporaneo creato da `/register`; ha lasciato l'account
+`smoke-live-10ea1be34e@example.com` e il ticket
+`e184a51c-aae4-4900-913c-314ef9ae5832` (una prima esecuzione interrotta da un errore dello
+script di smoke aveva creato un ulteriore account `smoke-live-*@example.com` e un ticket
+`Smoke live finale *`). Lo smoke live completo con Admin non è stato eseguito perché le
+credenziali Admin non erano disponibili fuori dal repository; i log Render del Worker
+restano da confermare esternamente. Lo screenshot Swagger è stato rigenerato con
+`GET /api/assets/assignees` e `POST /api/users`.
+
 ## Esito della baseline
 
 Ambiente: Windows, .NET SDK `11.0.100` con target `net10.0`, PostgreSQL 18 locale attivo.
@@ -217,7 +246,7 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 |---|---|---|---|---|---|
 | Autenticazione | `/`, `/login`, `/register`; `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout` | Home, login e registrazione pubblica; registrazione pubblica come solo `UtenteBase`; login; rotazione refresh token; logout del token corrente | `GET /api/auth/me` senza token (`401`); registrazione con ruolo elevato (`403`); accesso alle aree protette | Email duplicata, creazione ruoli elevati da Admin, ruolo sconosciuto, campi ai limiti (100/101 caratteri, password 7/8, email >256), access token scaduto/non valido, refresh concorrente, logout ripetuto e indipendenza dispositivi coperti a integrazione; payload pubblico senza campo ruolo, ruolo Admin iniettato rifiutato senza creare utenti ed errori di validazione per campo coperti a integrazione; login, registrazione con payload senza ruolo, errori per campo, email duplicata, `401`, rete non disponibile, fallimento recupero profilo, `returnUrl` sicuri, doppio submit, redirect da autenticato, logout e sessione scaduta coperti da bUnit; deep link anonimo, ritorno dopo login e scenario registrazione → ticket → logout → nuovo login coperti da E2E Playwright; pagina `/register` disponibile con collegamenti bidirezionali al login | A-I, A-W, A-E, M |
 | Route protette | `/account`, `/tickets`, `/tickets/new`, `/tickets/{id}`, `/assets`, `/assets/{id}`, `/assets/new`, `/dashboard`, `/audit`, `/users` | Nessuna: redirect a `/login?returnUrl=...` | Accesso diretto alle pagine | Redirect con `returnUrl` e accesso negato per ruolo coperti da bUnit; `returnUrl` esterno/protocol-relative/backslash viene ignorato e torna a `/account`; deep link anonimo e blocco delle route dopo logout coperti da E2E Playwright; `/users` negata a Tecnico e UtenteBase in bUnit/E2E | A-W, A-E, M |
-| Ticket | `/api/tickets`, `/api/tickets/{id}`, `/api/tickets/{id}/comments`, `/api/tickets/{id}/attachments*` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT | Manca test sistematico di ogni endpoint senza token | A-I (solo `GET /api/tickets`), M |
+| Ticket | `/api/tickets`, `/api/tickets/{id}`, `/api/tickets/{id}/comments`, `/api/tickets/{id}/attachments*` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT | Endpoint principali senza token coperti dallo smoke API locale (117 controlli) e a integrazione; upload/download senza token coperti a integrazione e smoke | A-I, M |
 | Asset | `/api/assets`, `/api/assets/{id}`, `/api/assets/{id}/assign`, `/api/assets/{id}/unassign`, `/api/assets/{id}/status`, `/api/assets/assignees` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT, incluso l'elenco assegnatari | Tutti i verbi principali (`GET` elenco/dettaglio, `POST`, `PUT` assign/unassign/status) e `GET /api/assets/assignees` coperti a integrazione con `401` | A-I |
 | Utenti e assegnatari asset | `GET/POST /api/users`, `GET /api/assets/assignees` | Nessuna | `401` senza JWT, incluso `POST /api/users` | Non esiste una directory pubblica né un endpoint assegnatari aperto; la creazione amministrativa è riservata agli Admin | A-I |
 | Dashboard | `GET /api/dashboard/summary` | Nessuna | `401` senza JWT | — | A-I |
@@ -242,8 +271,8 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Area | Route / endpoint | Operazioni consentite | Operazioni negate | Casi limite e note | Copertura |
 |---|---|---|---|---|---|
 | Autenticazione e profilo | Come UtenteBase proprietario | Login, refresh, logout, proprio profilo | Ruoli elevati | Stessi limiti del proprietario | A-I, M |
-| Ticket altrui | `/tickets/{id}`; `GET /api/tickets/{id}`, commenti e allegati | Nessuna sui ticket di altri | Dettaglio (`403`), commenti (`403`), elenco/download allegati (`403`), upload (`403`) | Non è verificato manualmente nel browser il messaggio di errore su deep link; l'upload verso ticket altrui non ha test integrazione dedicato | A-I (dettaglio, elenco/download), M (solo elenco proprio) |
-| Asset altrui | `/assets/{id}`; `GET /api/assets/{id}` | Vedere solo i propri asset | Dettaglio di asset non assegnati a sé (`403`); operazioni manageriali (`403`) | Nessun test su UI per errore di dettaglio asset altrui; dettaglio e visibilità coperti a integrazione | A-I |
+| Ticket altrui | `/tickets/{id}`; `GET /api/tickets/{id}`, commenti e allegati | Nessuna sui ticket di altri | Dettaglio (`403`), commenti (`403`), elenco/download allegati (`403`), upload (`403`) | Dettaglio, commenti, elenco/download e upload verso ticket altrui coperti a integrazione e smoke API locale; il deep link browser mostra "Ticket non disponibile" senza pagina vuota (smoke frontend) | A-I, M |
+| Asset altrui | `/assets/{id}`; `GET /api/assets/{id}` | Vedere solo i propri asset | Dettaglio di asset non assegnati a sé (`403`); operazioni manageriali (`403`) | Dettaglio, visibilità e operazioni manageriali coperti a integrazione e smoke API; il deep link browser mostra "Asset non disponibile" senza pagina vuota (smoke frontend) | A-I, M |
 | Utenti, Dashboard, Audit, assegnatari | `GET/POST /api/users`, `GET /api/assets/assignees`, `GET /api/dashboard/summary`, `GET /api/audit`; route `/dashboard`, `/audit`, `/users` | Nessuna | API `403`; pagine "Accesso negato" | `GET /api/assets/assignees` verificato `403` a integrazione; dashboard `403` coperta a integrazione; `GET /api/users`, `POST /api/users` e `GET /api/audit` coperti; route `/users` negata in bUnit/E2E | A-I (utenti, assegnatari, dashboard, audit), A-W, A-E, M (pagine) |
 | Worker | Nessuna route | Subisce le stesse regole del Worker | — | Stesse regole del Worker coperte a unità per cutoff, esclusione `Closed` e note automatiche | A-U |
 
@@ -423,7 +452,12 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   giorno" del Worker è in memoria e quindi per processo: un restart può ripetere l'invio;
   la persistenza dello scheduler resta una scelta futura separata e non è stata introdotta
   alcuna tabella di stato Worker. La gestione utenti Admin (B-05) è stata completata nel
-  commit `feat(users): add admin user management`.
+  commit `feat(users): add admin user management`. La verifica finale del 23 dicembre 2026
+  ha confermato 212 unitari, 143 bUnit, 133 integrazione, 11 E2E (tre esecuzioni
+  consecutive), format pulito, migrazioni senza modifiche pendenti, seed idempotente,
+  Worker `--run-once`, smoke API 117 controlli, smoke frontend 80 controlli e smoke live
+  non distruttivo 29 controlli; resta il caveat dei log Worker Render e resta non eseguito
+  lo smoke live completo con Admin per assenza di credenziali Admin fuori dal repository.
 
 ### B-05 - Funzionalità mancanti per usare tutto dal frontend (priorità media) - RISOLTO
 
@@ -479,6 +513,16 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   Swagger, creazione per ogni ruolo senza token, login dei nuovi account, duplicati, input
   non valido, autorizzazioni e regressione delle directory; lo screenshot della pagina
   `/users` è in `docs/web-users.png`.
+- Verifica finale del 23 dicembre 2026: smoke API locale con 117 controlli superati
+  (inclusi tutti i casi negativi elencati sopra), smoke frontend browser con 80 controlli
+  superati (Anonimo, due UtenteBase distinti, Tecnico, Admin, ticket chiuso, asset
+  dismesso, route negate, logout, mobile), suite E2E ripetuta tre volte senza flakiness,
+  migrazioni senza modifiche pendenti, seed idempotente e Worker `--run-once` riuscito.
+  Lo smoke live non distruttivo sul deploy pubblico ha superato 29 controlli con un
+  account `UtenteBase` temporaneo creato da `/register`; residui documentati in
+  `README.md` e `deploy/README.md`. I log Render del Worker e lo smoke live completo con
+  Admin restano limiti esterni documentati (nessun accesso al pannello Render e nessuna
+  credenziale Admin fuori dal repository).
 
 I test frontend bUnit coprono automaticamente componenti, sessione, servizi e routing per
 ruolo; la suite E2E Playwright copre i flussi browser end-to-end. I confini di

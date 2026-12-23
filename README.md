@@ -210,6 +210,19 @@ refresh token, creazione ticket, autorizzazioni per ruolo, assegnazione, risoluz
 dashboard, audit e logout. Il Worker è configurato in-process; il suo ciclo viene scritto
 nei log Render (`Worker avviato`, riepilogo Console).
 
+Il 23 dicembre 2026 la verifica finale ha eseguito uno smoke test live non distruttivo con
+un account `UtenteBase` temporaneo creato dalla registrazione pubblica `/register` (nessuna
+credenziale Admin era disponibile fuori dal repository): **29 controlli superati** su
+health, registrazione pubblica senza ruolo, profilo, login, rotazione e riuso del refresh
+token, creazione/lettura ticket, `403` per ruolo, logout e indipendenza dei dispositivi. Lo
+smoke ha lasciato sul deploy l'account `smoke-live-10ea1be34e@example.com` e il ticket
+`e184a51c-aae4-4900-913c-314ef9ae5832` (non esiste cleanup); una prima esecuzione
+interrotta da un errore dello script di smoke aveva creato un ulteriore account
+`smoke-live-*@example.com` e un ticket `Smoke live finale *`. Lo script completo con Admin
+`deploy/smoke-test.ps1` non è stato eseguito live in questa verifica perché le credenziali
+Admin non erano disponibili; i flussi equivalenti sono coperti dallo smoke API locale
+(117 controlli). I log Render del Worker restano da confermare esternamente.
+
 Comando di riferimento, con soli segnaposto:
 
 ```powershell
@@ -724,33 +737,28 @@ dotnet test ITHelpdesk.sln -c Release
 dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
-La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
-prodotto **212 test unitari + 143 test frontend bUnit + 133 test di integrazione +
-11 test E2E Playwright** verdi, format pulito, smoke test API locale con **22 controlli
-superati**, Worker `--run-once` e frontend verificati su login, ticket, asset, dashboard e
-audit, più smoke test manuale del ticket chiuso in sola lettura (API `400` per proprietario,
-Tecnico e Admin, dettaglio frontend senza form di commento o allegato) e dei flussi
-ticket/asset da browser con Tecnico e Admin sul nuovo elenco assegnatari asset. Lo smoke
-test dei flussi modificati asset, dashboard e audit ha superato **47 controlli**:
-normalizzazione campi opzionali, duplicati tag/seriale, `PurchaseDate` futura,
-filtri/ricerca, assegnazione e transizioni, no-op senza audit, ruoli e `inactiveDays`
-dashboard, filtri combinati audit, pagina estrema senza overflow e assenza di testo libero
-nei metadati. Lo smoke test manuale della registrazione pubblica ha superato **14
-controlli**: registrazione senza campo ruolo, creazione del solo `UtenteBase`,
-`GET /api/auth/me`, creazione ticket, logout con refresh revocato, nuovo login, ticket
-visibile, email duplicata rifiutata, ruolo Admin rifiutato e `401` senza token. Lo smoke
-test manuale della gestione utenti Admin ha superato **29 controlli**: Swagger con
-`POST /api/users`, creazione di UtenteBase/Tecnico/Admin senza campi token nella risposta,
-login dei nuovi account con ruolo corretto, accesso del nuovo Admin all'audit, email
-duplicata, ruolo sconosciuto, campi obbligatori, `403` per Tecnico e UtenteBase, `401`
-anonimo e regressione delle directory utenti/assegnatari asset. La
-copertura dei confini Worker verifica auto-close, cutoff, esclusione
-`Closed`, note automatiche preservate, audit di sistema, invio giornaliero, encoding HTML,
-retry su errore SMTP e comportamento di `--run-once`. La suite E2E Playwright copre i
-flussi browser per ruolo, la registrazione pubblica, la creazione amministrativa di un
-Tecnico con successivo login, deep link, logout, viewport mobile e
-stati di errore API; è stata eseguita tre volte consecutive senza flakiness in locale e
-viene eseguita anche dalla CI nel job dedicato.
+La build deve restare a **0 errori e 0 warning**. La verifica finale del 23 dicembre 2026
+ha eseguito da zero: restore pulito, build Release **0 errori/0 warning**, **212 test
+unitari + 143 test frontend bUnit + 133 test di integrazione + 11 test E2E Playwright**
+verdi (suite E2E ripetuta tre volte consecutive senza flakiness), `dotnet format` pulito su
+soluzione e progetti esterni, migrazioni senza modifiche pendenti, seed idempotente su due
+avvii, Worker `--run-once` (uscita 0, riepilogo Console), smoke API locale con **117
+controlli superati** e smoke frontend browser con **80 controlli superati** (Anonimo, due
+UtenteBase distinti, Tecnico, Admin, route negate, ticket chiuso, asset dismesso, logout,
+viewport mobile). Lo smoke API locale ha coperto anche i casi negativi: chiamate senza
+token (`401`), ruoli errati (`403`), risorse di un altro utente, ticket `Closed`, asset
+`Retired`, duplicati di utenti/asset/seriali, input ai limiti, refresh token riutilizzato,
+scaduto e concorrente, logout e indipendenza dispositivi, download non autorizzato,
+assenza di eventi audit falsi e di file orfani. Lo smoke live non distruttivo ha superato
+**29 controlli** con un account temporaneo creato da `/register` e ha lasciato i residui
+documentati nella sezione "Smoke test live"; il ciclo Worker live su Render resta un
+caveat esterno perché non c'è accesso al pannello o alle API Render. Gli smoke manuali
+precedenti hanno superato 22 controlli API, 47 controlli asset/dashboard/audit, 14
+controlli registrazione pubblica e 29 controlli gestione utenti Admin. Lo screenshot
+Swagger è stato rigenerato con `GET /api/assets/assignees` e `POST /api/users`. La suite
+E2E Playwright copre i flussi browser per ruolo, la registrazione pubblica, la creazione
+amministrativa di un Tecnico con successivo login, deep link, logout, viewport mobile e
+stati di errore API; viene eseguita anche dalla CI nel job dedicato.
 
 ### Pipeline GitHub Actions
 
@@ -785,10 +793,11 @@ gira solo su schedule o `workflow_dispatch`.
 | E2E browser | `tests/Helpdesk.E2ETests` | 11 | Job **E2E tests (Playwright)** con service container PostgreSQL 18 e Chromium headless | Flussi browser per anonimo, registrazione pubblica, UtenteBase, Tecnico e Admin, gestione utenti Admin con login del nuovo Tecnico, upload/download allegati, audit, logout e route protette, viewport mobile, errori API/rete con retry |
 | Formattazione | Soluzione + progetti di test fuori soluzione | — | Job **Format check** | `dotnet format --verify-no-changes` su `ITHelpdesk.sln`, `Helpdesk.IntegrationTests` e `Helpdesk.E2ETests` |
 
-Restano manuali: lo smoke test live contro il deploy Render/Neon
-(`deploy/smoke-test.ps1`), la verifica del ciclo Worker nei log Render, la revisione
-visiva/screenshot e l'eventuale esecuzione locale opt-in di integrazione/E2E quando non si
-vuole attendere la CI.
+Restano manuali: lo smoke test live completo con Admin (`deploy/smoke-test.ps1`), la
+conferma del ciclo Worker nei log Render, la revisione visiva/screenshot e l'eventuale
+esecuzione locale opt-in di integrazione/E2E quando non si vuole attendere la CI. Lo smoke
+live non distruttivo con account `UtenteBase` temporaneo è stato eseguito il 23 dicembre
+2026 (29 controlli).
 
 La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono in
 [`docs/user-flow-verification.md`](docs/user-flow-verification.md): baseline con 61 test
@@ -997,6 +1006,10 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 - Storage oggetti gratuito per allegati persistenti e SMTP compatibile con il piano free.
 - Eventuale estensione della gestione utenti con modifica ruoli, disattivazione o reset
   password, in uno step separato con relative regole e test.
+- Persistenza dello stato dello scheduler Worker per evitare invii duplicati dopo un
+  restart del processo.
+- Conferma esterna dei log Worker su Render quando sarà disponibile accesso al pannello o
+  alle API Render.
 
 ---
 

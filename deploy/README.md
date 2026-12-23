@@ -10,8 +10,13 @@ locale. Il Dockerfile viene costruito da Render sui suoi server.
 >
 > **Stato:** attivo su <https://it-helpdesk-portfolio-2026.onrender.com>. Smoke test
 > live del 2 dicembre 2026: 22 controlli superati. Il 3 dicembre 2026 la suite è stata
-> rieseguita in locale (22/22) insieme a Worker `--run-once` e frontend; il ciclo Worker
-> live va confermato nei log Render (`Worker avviato`, riepilogo Console).
+> rieseguita in locale (22/22) insieme a Worker `--run-once` e frontend. Il 23 dicembre
+> 2026 la verifica finale ha eseguito uno smoke test live non distruttivo con un account
+> `UtenteBase` temporaneo creato da `/register`: 29 controlli superati (health,
+> registrazione pubblica, profilo, login, refresh/riuso, ticket, `403` per ruolo, logout,
+> indipendenza dispositivi). Il ciclo Worker live resta da confermare nei log Render
+> (`Worker avviato`, riepilogo Console) perché non è disponibile accesso al pannello o
+> alle API Render.
 
 ## Architettura
 
@@ -170,6 +175,24 @@ Lo script:
 Le credenziali di smoke test sono generate dallo script e non vengono stampate.
 Gli utenti e il ticket restano nel database di deploy: sono dati di test, non
 segreti.
+
+### Verifica finale del 23 dicembre 2026
+
+La verifica finale non aveva credenziali Admin disponibili fuori dal repository, quindi
+non ha eseguito `deploy/smoke-test.ps1` contro il deploy live. Ha eseguito uno smoke live
+non distruttivo con un account `UtenteBase` temporaneo creato dalla registrazione
+pubblica: **29 controlli superati** su `/health`, registrazione senza ruolo, profilo,
+login, rotazione e riuso del refresh token, creazione/lettura di un ticket, `403` per le
+operazioni manageriali, logout e indipendenza dei dispositivi. Residui sul deploy (non
+esiste cleanup):
+
+- account `smoke-live-10ea1be34e@example.com` e ticket
+  `e184a51c-aae4-4900-913c-314ef9ae5832`;
+- una prima esecuzione interrotta da un errore dello script di smoke aveva creato un
+  ulteriore account `smoke-live-*@example.com` e un ticket `Smoke live finale *`.
+
+I flussi Admin/Tecnico equivalenti sono coperti dallo smoke API locale (117 controlli) e
+dalle suite automatiche. I log Render del Worker restano da confermare esternamente.
 
 Per il Worker controlla i log Render del servizio: cerca `Worker avviato` e, dopo
 l'heartbeat, `Riepilogo giornaliero inviato`. Con `Email__Provider=Console` il
