@@ -20,7 +20,7 @@ public sealed record CreateAssetCommand(
 
 public sealed class CreateAssetCommandValidator : AbstractValidator<CreateAssetCommand>
 {
-    public CreateAssetCommandValidator()
+    public CreateAssetCommandValidator(IDateTimeProvider clock)
     {
         RuleFor(x => x.AssetTag)
             .NotEmpty().WithMessage("L'asset tag è obbligatorio.")
@@ -35,8 +35,8 @@ public sealed class CreateAssetCommandValidator : AbstractValidator<CreateAssetC
         RuleFor(x => x.Model).MaximumLength(100);
         RuleFor(x => x.SerialNumber).MaximumLength(100);
         RuleFor(x => x.PurchaseDate)
-            .LessThanOrEqualTo(DateOnly.FromDateTime(DateTime.UtcNow))
-            .When(x => x.PurchaseDate.HasValue)
+            .Must(date => !date.HasValue
+                || date.Value <= DateOnly.FromDateTime(clock.UtcNow.UtcDateTime))
             .WithMessage("La data di acquisto non può essere nel futuro.");
     }
 }
