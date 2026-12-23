@@ -33,8 +33,7 @@ if (args.Contains("--run-once"))
     using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(2));
     var runner = host.Services.GetRequiredService<MaintenanceRunner>();
 
-    await runner.RunAsync(cancellation.Token);
-    Console.WriteLine("Ciclo di manutenzione eseguito. Uscita (--run-once).");
+    await WorkerRunOnce.RunAsync(runner, Console.Out, cancellation.Token);
     return;
 }
 

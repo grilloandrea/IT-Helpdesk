@@ -37,7 +37,7 @@ public sealed class DailyMaintenanceWorker(
         }
     }
 
-    private async Task SafeRunAsync(CancellationToken cancellationToken)
+    internal async Task SafeRunAsync(CancellationToken cancellationToken)
     {
         try
         {
