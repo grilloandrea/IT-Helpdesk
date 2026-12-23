@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Helpdesk.Application.Common.Exceptions;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Application.Tickets.Commands.UploadTicketAttachment;
@@ -44,6 +45,12 @@ public class UploadTicketAttachmentCommandHandlerTests
         Assert.Contains("text/plain", capturedAudit.Metadata);
         Assert.DoesNotContain("nota.txt", capturedAudit.Metadata);
         Assert.DoesNotContain("fileName", capturedAudit.Metadata);
+        using var metadataDocument = JsonDocument.Parse(capturedAudit.Metadata!);
+        var metadata = metadataDocument.RootElement;
+        Assert.Equal(3, metadata.EnumerateObject().Count());
+        Assert.Equal(attachmentId.ToString(), metadata.GetProperty("attachmentId").GetString());
+        Assert.Equal("text/plain", metadata.GetProperty("contentType").GetString());
+        Assert.Equal(content.Length.ToString(), metadata.GetProperty("sizeBytes").GetString());
         dbContext.Verify(context => context.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 

@@ -52,13 +52,14 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
             technician.Token);
         Assert.Equal(HttpStatusCode.NoContent, statusResponse.StatusCode);
 
+        var attachmentBytes = Encoding.UTF8.GetBytes("Contenuto allegato audit.");
         var uploadResponse = await UploadAttachmentAsync(
             client,
             ticketId,
             endUser.Token,
             attachmentFileName,
             "text/plain",
-            Encoding.UTF8.GetBytes("Contenuto allegato audit."));
+            attachmentBytes);
         Assert.Equal(HttpStatusCode.Created, uploadResponse.StatusCode);
 
         var (auditPage, raw) = await GetAuditRawAsync(
@@ -91,6 +92,16 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
         Assert.Contains("attachmentId", uploaded.Metadata);
         Assert.Contains("text/plain", uploaded.Metadata);
         Assert.DoesNotContain("fileName", uploaded.Metadata);
+        using (var uploadedMetadata = JsonDocument.Parse(uploaded.Metadata!))
+        {
+            var metadata = uploadedMetadata.RootElement;
+            Assert.Equal(3, metadata.EnumerateObject().Count());
+            Assert.Equal("text/plain", metadata.GetProperty("contentType").GetString());
+            Assert.Equal(
+                attachmentBytes.Length.ToString(),
+                metadata.GetProperty("sizeBytes").GetString());
+            Assert.False(metadata.TryGetProperty("fileName", out _));
+        }
         Assert.DoesNotContain(attachmentFileName, raw);
         Assert.DoesNotContain(descriptionSecret, raw);
         Assert.DoesNotContain(commentSecret, raw);
@@ -115,6 +126,11 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
         using var client = host.Factory.CreateClient();
         var admin = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
 
+        const string assetNameSecret = "NOME_ASSET_RISERVATO_AUDIT";
+        const string manufacturerSecret = "COSTRUTTORE_RISERVATO_AUDIT";
+        const string modelSecret = "MODELLO_RISERVATO_AUDIT";
+        const string serialSecret = "SERIALE_RISERVATO_AUDIT";
+
         var assetTag = $"AUD-{Guid.NewGuid():N}";
         var createResponse = await client.SendJsonAsync(
             HttpMethod.Post,
@@ -122,11 +138,11 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
             new
             {
                 assetTag,
-                name = "Asset audit",
+                name = assetNameSecret,
                 category = (int)AssetCategory.Laptop,
-                manufacturer = "Test",
-                model = "Audit",
-                serialNumber = $"SN-{Guid.NewGuid():N}"
+                manufacturer = manufacturerSecret,
+                model = modelSecret,
+                serialNumber = $"{serialSecret}-{Guid.NewGuid():N}"
             },
             admin.Token);
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
@@ -153,7 +169,7 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
             admin.Token);
         Assert.Equal(HttpStatusCode.NoContent, statusResponse.StatusCode);
 
-        var auditPage = await GetAuditAsync(
+        var (auditPage, raw) = await GetAuditRawAsync(
             client,
             admin.Token,
             $"resourceType=Asset&resourceId={assetId}&pageSize=100");
@@ -167,6 +183,16 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
 
         var created = Assert.Single(auditPage.Items, item => item.Action == AuditAction.AssetCreated);
         Assert.Contains(assetTag.ToUpperInvariant(), created.Metadata);
+        using (var createdMetadata = JsonDocument.Parse(created.Metadata!))
+        {
+            Assert.Equal(
+                ["assetTag", "category", "status"],
+                createdMetadata.RootElement
+                    .EnumerateObject()
+                    .Select(property => property.Name)
+                    .OrderBy(name => name)
+                    .ToArray());
+        }
 
         var assigned = Assert.Single(auditPage.Items, item => item.Action == AuditAction.AssetAssigned);
         Assert.Contains(admin.User.Id.ToString(), assigned.Metadata);
@@ -176,6 +202,12 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
             item => item.Action == AuditAction.AssetStatusChanged);
         Assert.Contains("Available", statusChanged.Metadata);
         Assert.Contains("UnderRepair", statusChanged.Metadata);
+
+        Assert.DoesNotContain(assetNameSecret, raw);
+        Assert.DoesNotContain(manufacturerSecret, raw);
+        Assert.DoesNotContain(modelSecret, raw);
+        Assert.DoesNotContain(serialSecret, raw);
+        Assert.DoesNotContain(admin.Token, raw);
     }
 
     [Fact]
@@ -222,6 +254,109 @@ public sealed class AuditEndpointTests(IntegrationTestHost host)
 
         var anonymousResponse = await client.GetAsync("/api/audit");
         Assert.Equal(HttpStatusCode.Unauthorized, anonymousResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task AuditEvents_CombinedFiltersAndDateRange_ReturnOnlyMatchingEvent()
+    {
+        using var client = host.Factory.CreateClient();
+        var endUser = await client.RegisterAsync(NewEmail(), NewUserPassword);
+        var admin = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
+        var ticketId = await CreateTicketAsync(client, endUser.Token, "Descrizione filtro combinato");
+
+        var createdPage = await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCreated&resourceType=Ticket&actorUserId={endUser.User.Id}&resourceId={ticketId}&pageSize=100");
+        var created = Assert.Single(createdPage.Items);
+        var occurred = created.OccurredAtUtc.ToUniversalTime();
+        var occurredValue = Uri.EscapeDataString(occurred.ToString("O"));
+        var beforeValue = Uri.EscapeDataString(occurred.AddSeconds(-1).ToString("O"));
+        var afterValue = Uri.EscapeDataString(occurred.AddSeconds(1).ToString("O"));
+
+        var exactPage = await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCreated&resourceType=Ticket&actorUserId={endUser.User.Id}&resourceId={ticketId}" +
+            $"&fromUtc={occurredValue}&toUtc={occurredValue}&pageSize=100");
+        var exact = Assert.Single(exactPage.Items);
+        Assert.Equal(created.Id, exact.Id);
+
+        var windowPage = await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCreated&resourceType=Ticket&actorUserId={endUser.User.Id}&resourceId={ticketId}" +
+            $"&fromUtc={beforeValue}&toUtc={afterValue}&pageSize=100");
+        Assert.Equal(created.Id, Assert.Single(windowPage.Items).Id);
+
+        Assert.Empty((await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCommentAdded&resourceType=Ticket&actorUserId={endUser.User.Id}&resourceId={ticketId}")).Items);
+        Assert.Empty((await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCreated&resourceType=Asset&actorUserId={endUser.User.Id}&resourceId={ticketId}")).Items);
+        Assert.Empty((await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCreated&resourceType=Ticket&actorUserId={Guid.NewGuid()}&resourceId={ticketId}")).Items);
+        Assert.Empty((await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCreated&resourceType=Ticket&actorUserId={endUser.User.Id}&resourceId={Guid.NewGuid()}")).Items);
+        Assert.Empty((await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCreated&resourceType=Ticket&actorUserId={endUser.User.Id}&resourceId={ticketId}" +
+            $"&toUtc={Uri.EscapeDataString(occurred.AddSeconds(-1).ToString("O"))}")).Items);
+        Assert.Empty((await GetAuditAsync(
+            client,
+            admin.Token,
+            $"action=TicketCreated&resourceType=Ticket&actorUserId={endUser.User.Id}&resourceId={ticketId}" +
+            $"&fromUtc={Uri.EscapeDataString(occurred.AddSeconds(1).ToString("O"))}")).Items);
+    }
+
+    [Fact]
+    public async Task AuditEvents_InvalidPaginationOrDateRange_ReturnsBadRequest()
+    {
+        using var client = host.Factory.CreateClient();
+        var admin = await client.LoginAsync("admin@helpdesk.local", "Admin123!");
+
+        foreach (var query in new[]
+        {
+            "page=0",
+            "page=-1",
+            "pageSize=0",
+            "pageSize=101",
+            "fromUtc=2026-01-02T00:00:00Z&toUtc=2026-01-01T00:00:00Z"
+        })
+        {
+            var response = await client.SendJsonAsync(
+                HttpMethod.Get,
+                $"/api/audit?{query}",
+                null,
+                admin.Token);
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains("errors", await response.Content.ReadAsStringAsync());
+        }
+
+        foreach (var query in new[]
+        {
+            "page=1&pageSize=1",
+            "page=1&pageSize=100",
+            "page=1&pageSize=50&fromUtc=2026-01-01T00:00:00Z&toUtc=2026-12-31T23:59:59Z"
+        })
+        {
+            var response = await client.SendJsonAsync(
+                HttpMethod.Get,
+                $"/api/audit?{query}",
+                null,
+                admin.Token);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
     }
 
     [Fact]

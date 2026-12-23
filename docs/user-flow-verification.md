@@ -19,7 +19,7 @@ restituisce i dati minimi degli utenti assegnabili; `GET /api/users` mantiene le
 restrizioni precedenti.
 
 **Aggiornamento successivo (confini autenticazione, ticket e allegati):** la suite attuale
-conta **116 test unitari + 100 test di integrazione**. Il commit
+conta **168 test unitari + 113 test di integrazione**. Il commit
 `test(api): cover auth ticket and attachment boundaries` automatizza email duplicata,
 creazione di ruoli elevati da Admin, ruolo sconosciuto, campi ai limiti, email oltre 256
 caratteri, access token scaduto/non valido, refresh concorrente con lo stesso token,
@@ -34,6 +34,20 @@ login (commit `fix(auth): reject email addresses longer than 256 characters`) e 
 audit dell'upload non includono più il nome file originale (commit
 `fix(audit): omit file name from attachment metadata`). Le righe della matrice sotto sono
 aggiornate per riflettere la copertura dei flussi corretti.
+
+**Aggiornamento successivo (asset, dashboard e audit):** il commit
+`test(api): cover asset dashboard and audit workflows` completa la copertura dei flussi
+asset, dashboard e audit. I fix applicativi separati sono: normalizzazione a `null` dei
+campi opzionali vuoti o di soli spazi (`fix(assets): normalize blank optional fields`),
+rifiuto con `400` di asset tag o seriale duplicati mantenendo gli indici univoci
+PostgreSQL come protezione dalle race condition
+(`fix(assets): reject duplicate asset tags and serial numbers`), validazione di
+`PurchaseDate` tramite `IDateTimeProvider` (`fix(assets): validate purchase date with
+application clock`), validazione di `inactiveDays` tra 1 e 3650
+(`fix(dashboard): validate inactive days parameter`) e calcolo dell'offset audit a 64 bit
+per evitare overflow con pagine estreme (`fix(audit): prevent pagination skip overflow`).
+Lo smoke test locale dei flussi modificati ha superato 47 controlli; il Worker
+`--run-once` ha inviato il riepilogo Console usando la query dashboard validata.
 
 ## Esito della baseline
 
@@ -84,9 +98,9 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Autenticazione | `/`, `/login`; `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout` | Home e login; registrazione pubblica come solo `UtenteBase`; login; rotazione refresh token; logout del token corrente | `GET /api/auth/me` senza token (`401`); registrazione con ruolo elevato (`403`); accesso alle aree protette | Email duplicata, creazione ruoli elevati da Admin, ruolo sconosciuto, campi ai limiti (100/101 caratteri, password 7/8, email >256), access token scaduto/non valido, refresh concorrente, logout ripetuto e indipendenza dispositivi coperti a integrazione; pagina `/register` assente nel frontend | A-I, M |
 | Route protette | `/account`, `/tickets`, `/tickets/new`, `/tickets/{id}`, `/assets`, `/assets/{id}`, `/assets/new`, `/dashboard`, `/audit` | Nessuna: redirect a `/login?returnUrl=...` | Accesso diretto alle pagine | `returnUrl` esterno/protocol-relative/backslash non coperto da test automatici; verifica manuale solo su `/tickets` | M |
 | Ticket | `/api/tickets`, `/api/tickets/{id}`, `/api/tickets/{id}/comments`, `/api/tickets/{id}/attachments*` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT | Manca test sistematico di ogni endpoint senza token | A-I (solo `GET /api/tickets`), M |
-| Asset | `/api/assets`, `/api/assets/{id}`, `/api/assets/{id}/assign`, `/api/assets/{id}/unassign`, `/api/assets/{id}/status`, `/api/assets/assignees` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT, incluso l'elenco assegnatari | Manca test sistematico di ogni endpoint senza token; `GET /api/assets/assignees` verificato `401` | A-I (solo `GET /api/assets` e `assignees`), M |
+| Asset | `/api/assets`, `/api/assets/{id}`, `/api/assets/{id}/assign`, `/api/assets/{id}/unassign`, `/api/assets/{id}/status`, `/api/assets/assignees` | Nessuna | Tutti gli endpoint rispondono `401` senza JWT, incluso l'elenco assegnatari | Tutti i verbi principali (`GET` elenco/dettaglio, `POST`, `PUT` assign/unassign/status) e `GET /api/assets/assignees` coperti a integrazione con `401` | A-I |
 | Utenti e assegnatari asset | `GET /api/users`, `GET /api/assets/assignees` | Nessuna | `401` senza JWT | Non esiste una directory pubblica né un endpoint assegnatari aperto | A-I |
-| Dashboard | `GET /api/dashboard/summary` | Nessuna | `401` senza JWT | — | — |
+| Dashboard | `GET /api/dashboard/summary` | Nessuna | `401` senza JWT | — | A-I |
 | Audit | `GET /api/audit` | Nessuna | `401` senza JWT | — | A-I |
 | Worker | Nessuna route o endpoint | Nessuna | Non esposto agli utenti | È un processo/hosted service di sistema | — |
 
@@ -97,9 +111,9 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Autenticazione e profilo | `/login`, `/account`; `POST /api/auth/login`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me` | Login, refresh, logout, lettura del proprio profilo | Creazione di utenti con ruolo elevato; `GET /api/users` | Sessione in `sessionStorage`; scadenza e refresh automatico coperti solo indirettamente | A-I, M |
 | Ticket proprietario | `/tickets`, `/tickets/new`, `/tickets/{id}`; `GET/POST /api/tickets`, `GET /api/tickets/{id}`, `POST /api/tickets/{id}/comments` | Vedere solo i propri ticket, crearne di nuovi, leggere il dettaglio, commentare i propri ticket non chiusi | Assegnare (`403`), cambiare stato (`403`), vedere ticket altrui (`403`), commentare un ticket chiuso (`400` senza effetti collaterali) | La UI nasconde i commenti sui ticket chiusi e l'API li rifiuta nel dominio (B-01 risolto); commenti vuoti/lunghi, lunghezza massima 4000, ticket inesistente e assenza di effetti collaterali coperti a integrazione; filtri singoli/combinati, ricerca case-insensitive e `assignedToMe` per ruolo coperti a integrazione; limite 200 non coperto | A-I, M |
 | Allegati | `/api/tickets/{id}/attachments`, `/api/tickets/{id}/attachments/{attachmentId}/download` | Caricare, elencare e scaricare allegati dei propri ticket | Allegati di ticket altrui (`403`) | Upload su ticket chiuso rifiutato con cleanup; file vuoto, 10 MB esatti, 10 MB + 1, tutte le estensioni/MIME ammesse, campioni rifiutati, `attachmentId` di altro ticket, file fisico mancante e autorizzazioni upload/list/download coperti a integrazione; cleanup dopo errore di persistenza coperto a unità con storage fake | A-U, A-I, M |
-| Asset | `/assets`, `/assets/{id}`; `GET /api/assets`, `GET /api/assets/{id}` | Vedere solo gli asset assegnati a sé e il relativo dettaglio; vista di sola lettura | Creare asset (`403`), assegnare/rimuovere assegnazione/cambiare stato (`403`), vedere asset non assegnati a sé (`403`) | Filtri e ricerca non coperti; asset dismesso assegnato all'utente non verificato manualmente | A-I, M |
+| Asset | `/assets`, `/assets/{id}`; `GET /api/assets`, `GET /api/assets/{id}` | Vedere solo gli asset assegnati a sé e il relativo dettaglio; vista di sola lettura | Creare asset (`403`), assegnare/rimuovere assegnazione/cambiare stato (`403`), vedere asset non assegnati a sé (`403`) | Visibilità con filtri/ricerca, dettaglio altrui `403` e operazioni manageriali `403` coperti a integrazione; l'asset dismesso non è assegnabile né visibile all'UtenteBase | A-I, M |
 | Utenti | `GET /api/users`, `GET /api/assets/assignees` | Nessuna | `403` su entrambi gli endpoint | Restrizione verificata a livello integrazione per directory e assegnatari asset | A-I |
-| Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Nessuna | Pagina "Accesso negato"; API `403` | Verificato anche nello smoke API | M |
+| Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Nessuna | Pagina "Accesso negato"; API `403` | Verificato nello smoke API e coperto a integrazione per ruolo | A-I, M |
 | Audit | `/audit`; `GET /api/audit` | Nessuna | Pagina "Accesso negato"; API `403` | - | A-I, M |
 | Worker | Nessuna route | Subisce la chiusura automatica dei propri ticket inattivi e vede l'effetto nell'elenco/dettaglio | Non avvia/configura il Worker dal frontend | Soglia, cutoff e note automatiche non coperte nei test del Worker | A-U (parziale), M |
 
@@ -109,8 +123,8 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 |---|---|---|---|---|---|
 | Autenticazione e profilo | Come UtenteBase proprietario | Login, refresh, logout, proprio profilo | Ruoli elevati | Stessi limiti del proprietario | A-I, M |
 | Ticket altrui | `/tickets/{id}`; `GET /api/tickets/{id}`, commenti e allegati | Nessuna sui ticket di altri | Dettaglio (`403`), commenti (`403`), elenco/download allegati (`403`), upload (`403`) | Non è verificato manualmente nel browser il messaggio di errore su deep link; l'upload verso ticket altrui non ha test integrazione dedicato | A-I (dettaglio, elenco/download), M (solo elenco proprio) |
-| Asset altrui | `/assets/{id}`; `GET /api/assets/{id}` | Vedere solo i propri asset | Dettaglio di asset non assegnati a sé (`403`); operazioni manageriali (`403`) | Nessun test su UI per errore di dettaglio asset altrui | A-I |
-| Utenti, Dashboard, Audit, assegnatari | `GET /api/users`, `GET /api/assets/assignees`, `GET /api/dashboard/summary`, `GET /api/audit`; route `/dashboard`, `/audit` | Nessuna | API `403`; pagine "Accesso negato" | `GET /api/assets/assignees` verificato `403` a integrazione | A-I (utenti, assegnatari, audit, dashboard tramite smoke), M (pagine) |
+| Asset altrui | `/assets/{id}`; `GET /api/assets/{id}` | Vedere solo i propri asset | Dettaglio di asset non assegnati a sé (`403`); operazioni manageriali (`403`) | Nessun test su UI per errore di dettaglio asset altrui; dettaglio e visibilità coperti a integrazione | A-I |
+| Utenti, Dashboard, Audit, assegnatari | `GET /api/users`, `GET /api/assets/assignees`, `GET /api/dashboard/summary`, `GET /api/audit`; route `/dashboard`, `/audit` | Nessuna | API `403`; pagine "Accesso negato" | `GET /api/assets/assignees` verificato `403` a integrazione; dashboard `403` coperta a integrazione; `GET /api/users` e `GET /api/audit` coperti | A-I (utenti, assegnatari, dashboard, audit), M (pagine) |
 | Worker | Nessuna route | Subisce le stesse regole del Worker | — | — | A-U (parziale) |
 
 ### 4. Tecnico
@@ -120,9 +134,9 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Autenticazione e profilo | `/login`, `/account`; endpoint auth | Login, refresh, logout, profilo | Creazione asset, audit | — | A-I, M |
 | Ticket | `/tickets`, `/tickets/new`, `/tickets/{id}`; `GET/POST /api/tickets`, `GET /api/tickets/{id}`, `PUT /api/tickets/{id}/assign`, `PUT /api/tickets/{id}/status`, `POST /api/tickets/{id}/comments` | Vedere tutta la coda; creare ticket; commentare i ticket non chiusi; assegnare a un Tecnico; cambiare stato con note quando richieste | Accedere all'audit (`403`); creare asset (`403`); assegnare a utenti non Tecnici (errore di dominio); modificare o commentare un ticket chiuso (`400` senza effetti collaterali) | Filtri singoli/combinati, ricerca case-insensitive, `assignedToMe`, assegnazione a utente inesistente/non Tecnico o ticket chiuso, note obbligatorie, lunghezza 2000, no-op, riaperture da `Resolved` e immutabilità `Closed` coperti a integrazione con assenza di effetti collaterali/audit; commento su ticket chiuso coperto per ruolo | A-U, A-I, M |
 | Allegati | `/api/tickets/{id}/attachments*` | Elencare e scaricare allegati di qualunque ticket; caricare su ticket non chiusi | Allegati su ticket chiuso (dominio), ticket inesistente (`404`) | Superficie completa coperta a integrazione: estensioni/MIME ammessi, campioni rifiutati, file vuoto, 10 MB esatti, 10 MB + 1, ticket chiuso con cleanup, `attachmentId` di altro ticket, file fisico mancante, autorizzazioni upload/list/download e cleanup dopo errore di persistenza | A-U, A-I, M |
-| Asset | `/assets`, `/assets/{id}`; `GET /api/assets`, `GET /api/assets/{id}`, `GET /api/assets/assignees`, `PUT /api/assets/{id}/assign`, `PUT /api/assets/{id}/unassign`, `PUT /api/assets/{id}/status` | Vedere tutto l'inventario; trovare e assegnare qualunque utente esistente (inclusi gli UtenteBase) tramite l'elenco dedicato; rimuovere assegnazione; cambiare stato tra Disponibile, In riparazione e Dismesso | Creare asset (`403`); impostare lo stato `Assigned` tramite endpoint stato (validazione); usare `GET /api/users` come directory completa | La pagina `/assets/{id}` usa `GET /api/assets/assignees` e mostra anche gli UtenteBase: B-02 risolto e coperto a integrazione (elenco, assegnazione, rifiuti, campi minimi); transizioni asset e duplicati restano non coperti | A-I (visibilità e assegnatari), A-U (dominio), M |
+| Asset | `/assets`, `/assets/{id}`; `GET /api/assets`, `GET /api/assets/{id}`, `GET /api/assets/assignees`, `PUT /api/assets/{id}/assign`, `PUT /api/assets/{id}/unassign`, `PUT /api/assets/{id}/status` | Vedere tutto l'inventario; trovare e assegnare qualunque utente esistente (inclusi gli UtenteBase) tramite l'elenco dedicato; rimuovere assegnazione; cambiare stato tra Disponibile, In riparazione e Dismesso | Creare asset (`403`); impostare lo stato `Assigned` tramite endpoint stato (validazione); usare `GET /api/users` come directory completa | B-02 risolto e coperto; filtri/ricerca, visibilità, assegnazione/rimozione Admin e Tecnico, utente inesistente, transizioni consentite/rifiutate, asset dismesso e no-op senza audit coperti a integrazione; duplicati tag/seriale rifiutati con `400` e normalizzazione campi opzionali coperti | A-I, A-U, M |
 | Utenti | `GET /api/users` | Vedere solo i Tecnici, anche con filtro `role`; nessun accesso a directory completa | `role=Admin` e `role=UtenteBase` restituiscono elenco vuoto; `UtenteBase` non può accedere | Restrizione coperta a integrazione; il flusso asset usa l'endpoint dedicato `GET /api/assets/assignees`; non esiste pagina frontend dedicata | A-I |
-| Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Vedere KPI e ticket aperti più vecchi; pulsante Aggiorna | - | Nessun test automatico dedicato; verifica manuale della pagina riuscita; `inactiveDays` non validato | M |
+| Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Vedere KPI e ticket aperti più vecchi; pulsante Aggiorna | `inactiveDays` fuori dall'intervallo 1..3650 (`400`) | Ruoli, KPI, esclusione `Resolved`/`Closed` dove previsto, finestra 24 ore, soglia `inactiveDays` e validazione coperti a integrazione; validatore coperto a unità; verifica manuale della pagina riuscita | A-I, A-U, M |
 | Audit | `/audit`; `GET /api/audit` | Nessuna | Pagina "Accesso negato"; API `403` | - | A-I, M |
 | Worker | Nessuna route | Subisce/beneficia delle operazioni del Worker sui ticket | — | — | A-U (parziale), M |
 
@@ -133,10 +147,10 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 | Autenticazione e profilo | `/login`, `/account`; endpoint auth | Login, refresh, logout, profilo; creare utenti con ruolo elevato tramite `POST /api/auth/register` | — | Non esiste una gestione utenti Admin dedicata: per creare Tecnici/Admin senza Swagger non c'è una pagina frontend; `/api/auth/register` restituisce e persiste token per il nuovo utente | A-I (parziale), M |
 | Ticket | Tutte le route/endpoint ticket, inclusi assegnazione e cambio stato | Tutte le operazioni del Tecnico, più visibilità completa sui ticket non chiusi | Commentare o modificare un ticket chiuso (`400` senza effetti collaterali) | Commento su ticket chiuso rifiutato dal dominio (B-01 risolto) e coperto a integrazione; filtri, note, transizioni, no-op, riaperture e verifica assenza di effetti collaterali/audit coperti a integrazione | A-I, M |
 | Allegati | `/api/tickets/{id}/attachments*` | Elenco, upload e download su qualunque ticket non chiuso | Upload su ticket chiuso | Stessi casi limite del Tecnico coperti a integrazione con storage temporaneo isolato | A-U, A-I, M |
-| Asset | `/assets`, `/assets/new`, `/assets/{id}`; `GET/POST /api/assets`, `GET /api/assets/assignees`, `PUT /api/assets/{id}/assign`, `PUT /api/assets/{id}/unassign`, `PUT /api/assets/{id}/status` | Vedere tutto; creare asset; assegnare a qualunque utente; rimuovere assegnazione; cambiare stato; dropdown assegnatari da `/api/assets/assignees` con tutti gli utenti | Stato `Assigned` tramite endpoint stato | Duplicati asset tag/seriale possono arrivare al vincolo PostgreSQL e diventare `500`; `SerialNumber` di soli spazi viene salvato come stringa vuota; validazione `PurchaseDate` usa `DateTime.UtcNow`; nessun test integrazione per creazione riuscita Admin, filtri, transizioni e duplicati | A-I (solo creazione non Admin/input invalido/visibilità e assegnatari), A-U (dominio), M |
+| Asset | `/assets`, `/assets/new`, `/assets/{id}`; `GET/POST /api/assets`, `GET /api/assets/assignees`, `PUT /api/assets/{id}/assign`, `PUT /api/assets/{id}/unassign`, `PUT /api/assets/{id}/status` | Vedere tutto; creare asset; assegnare a qualunque utente; rimuovere assegnazione; cambiare stato; dropdown assegnatari da `/api/assets/assignees` con tutti gli utenti | Stato `Assigned` tramite endpoint stato (`400` di validazione) | Creazione Admin/non Admin, normalizzazione campi opzionali, duplicati tag/seriale con `400` senza persistenza, `PurchaseDate` oggi/futura con clock applicativo, filtri/ricerca, transizioni complete, asset dismesso e no-op senza audit coperti a integrazione e unità; indici univoci PostgreSQL mantenuti | A-I, A-U, M |
 | Utenti | `GET /api/users`, `GET /api/assets/assignees` | Elenco completo e filtro `role` su `/api/users`; usato dalla pagina Audit per il filtro attore; `/api/assets/assignees` per il form asset | Nessuna | Non esiste pagina `/users` o `/admin/users`; manca creazione amministrativa senza token; l'endpoint assegnatari restituisce solo `id`, `fullName`, `email` | A-I, M (indiretto) |
-| Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Vedere KPI e ticket aperti più vecchi | — | Nessun test automatico dedicato; `inactiveDays` non validato | M |
-| Audit | `/audit`; `GET /api/audit` | Consultare eventi, filtrare per azione/risorsa/attore/ID/data, paginare 10/25/50/100 | Modificare o cancellare eventi (non esistono endpoint; `DbContext` rifiuta update/delete) | Filtri combinati, pagina oltre l'ultima, limiti estremi e overflow non coperti; i metadati di upload non includono più il nome file originale (verificato a integrazione) | A-I, A-U, M |
+| Dashboard | `/dashboard`; `GET /api/dashboard/summary` | Vedere KPI e ticket aperti più vecchi | `inactiveDays` fuori dall'intervallo 1..3650 (`400`) | Ruoli, KPI, esclusioni, finestre temporali e validazione coperti a integrazione; validatore coperto a unità | A-I, A-U, M |
+| Audit | `/audit`; `GET /api/audit` | Consultare eventi, filtrare per azione/risorsa/attore/ID/data, paginare 10/25/50/100 | Modificare o cancellare eventi (non esistono endpoint; `DbContext` rifiuta update/delete); pagine/dimensioni/date non valide (`400`) | Filtri combinati, intervallo date inclusivo, pagina oltre l'ultima, pagina `int.MaxValue` senza overflow, limiti `pageSize` 1/100 e 0/101, assenza di segreti e testo libero (inclusi asset e metadati allegato con soli `attachmentId`/`contentType`/`sizeBytes`) coperti a integrazione; validatore coperto a unità | A-I, A-U, M |
 | Worker | Nessuna route | Configurazione tramite `Worker:*`; osserva gli eventi di audit con attore nullo | — | Il controllo live dei log Render resta un caveat esterno; in locale `--run-once` riuscito | A-U (parziale), M |
 
 ### 6. Sistema / Worker
@@ -232,19 +246,36 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   file fisico mancante, autorizzazioni upload/list/download e cleanup dopo errore di
   persistenza con storage fake. I casi negati verificano l'assenza di modifiche e di
   eventi di audit ingannevoli.
+- **Asset, dashboard e audit:** coperti dal commit
+  `test(api): cover asset dashboard and audit workflows`. La suite automatica verifica
+  creazione asset solo Admin, normalizzazione dei campi opzionali (vuoti/spazi -> `null`),
+  duplicati di asset tag/seriale con `400` senza persistenza, `PurchaseDate` odierna
+  accettata e futura rifiutata tramite `IDateTimeProvider`, filtri e ricerca
+  case-insensitive, visibilità UtenteBase, assegnazione/rimozione per Admin e Tecnico,
+  utente inesistente, tutte le transizioni consentite/rifiutate, divieto di `Assigned`
+  tramite endpoint stato e no-op senza eventi audit; per la dashboard ruoli, KPI,
+  esclusione di `Resolved`/`Closed` dove previsto, finestra 24 ore, soglia `inactiveDays`
+  (default e 60 giorni) e valori non validi `400`; per l'audit filtri combinati e
+  intervallo date inclusivo, pagina oltre l'ultima, pagina `int.MaxValue` senza overflow,
+  limiti `pageSize` estremi, paginazione/date non valide `400` e assenza di segreti,
+  testo libero e nome file originale. I metadati dell'evento `TicketAttachmentUploaded`
+  contengono solo `attachmentId`, `contentType` e `sizeBytes` (già corretto nel commit
+  `fix(audit): omit file name from attachment metadata`).
 - **Casi limite corretti durante la copertura:** la registrazione con email oltre 256
   caratteri non causa più `500` dal vincolo PostgreSQL ma `400` di validazione
   (`fix(auth): reject email addresses longer than 256 characters`); anche il login
   restituisce errori per campo. I metadati audit dell'upload non includono più `fileName`
-  (`fix(audit): omit file name from attachment metadata`).
-- **Ancora aperti:** asset (filtri/ricerca, transizioni complete, duplicati asset
-  tag/seriale che possono arrivare al vincolo PostgreSQL, `SerialNumber` di soli spazi,
-  validazione `PurchaseDate` con `DateTime.UtcNow`), dashboard (`inactiveDays` non
-  validato), audit (filtri combinati, pagina oltre l'ultima, limiti estremi/overflow) e
-  Worker (cutoff auto-close, `DisableAutoClose`, esclusione `Closed`, seconda esecuzione,
-  audit con attore nullo, note automatiche, orario riepilogo, errore SMTP e retry,
-  `--run-once` in errore, `DateTimeOffset.UtcNow`, HTML non codificato, note di
-  risoluzione potenzialmente sovrascritte e stato giornaliero solo in memoria).
+  (`fix(audit): omit file name from attachment metadata`). I fix asset, dashboard e audit
+  di questo step sono `fix(assets): normalize blank optional fields`,
+  `fix(assets): reject duplicate asset tags and serial numbers`,
+  `fix(assets): validate purchase date with application clock`,
+  `fix(dashboard): validate inactive days parameter` e
+  `fix(audit): prevent pagination skip overflow`.
+- **Ancora aperti:** casi limite del Worker (cutoff auto-close, `DisableAutoClose`,
+  esclusione `Closed`, seconda esecuzione, audit con attore nullo, note automatiche,
+  orario riepilogo, errore SMTP e retry, `--run-once` in errore, `DateTimeOffset.UtcNow`,
+  HTML non codificato, note di risoluzione potenzialmente sovrascritte e stato giornaliero
+  solo in memoria).
 
 ### B-05 - Funzionalità mancanti per usare tutto dal frontend (priorità media)
 
@@ -272,5 +303,8 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   riuscite, lista Audit Admin ancora popolata dalla directory utenti.
 
 Questi elementi restano manuali finché non saranno aggiunti test frontend, E2E e job CI
-dedicati. I confini di autenticazione, ticket e allegati indicati sopra sono invece ora
-coperti dalle suite automatiche `Helpdesk.UnitTests` e `Helpdesk.IntegrationTests`.
+dedicati. I confini di autenticazione, ticket, allegati, asset, dashboard e audit indicati
+sopra sono invece ora coperti dalle suite automatiche `Helpdesk.UnitTests` e
+`Helpdesk.IntegrationTests`. Lo smoke test locale di questo step ha verificato 47
+controlli sui flussi asset, dashboard e audit, oltre al Worker `--run-once` con la query
+dashboard validata.

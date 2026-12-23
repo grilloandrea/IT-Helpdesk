@@ -333,7 +333,11 @@ Azioni disponibili:
   l'assegnazione usa l'endpoint dedicato e imposta lo stato “Assegnato”;
 - UtenteBase vede solo gli asset a lui assegnati e ha una vista di sola lettura;
 - un asset dismesso è di sola lettura anche per Admin e Tecnico, mentre il server continua
-  a rifiutare le transizioni non ammesse.
+  a rifiutare le transizioni non ammesse;
+- i campi opzionali vuoti o di soli spazi vengono normalizzati a `null`, i duplicati di
+  asset tag o numero di serie e le date di acquisto future sono rifiutati con
+  `400 Bad Request` e un messaggio `ProblemDetails` comprensibile; gli indici univoci
+  PostgreSQL restano come protezione dalle race condition.
 
 Il form di assegnazione asset usa l'endpoint dedicato `GET /api/assets/assignees`,
 riservato ad Admin e Tecnici: restituisce solo `id`, `fullName` ed `email` degli utenti
@@ -349,7 +353,10 @@ La pagina `/dashboard` è visibile ad Admin e Tecnico e mostra i KPI restituiti 
 `GET /api/dashboard/summary`: ticket aperti, non assegnati, risolti nelle ultime 24 ore,
 inattivi, asset assegnati, disponibili e in riparazione. La tabella dei ticket aperti più
 vecchi arriva dallo stesso DTO. I valori non vengono ricalcolati nel browser; il pulsante
-“Aggiorna” ripete la chiamata all'API.
+“Aggiorna” ripete la chiamata all'API. I ticket aperti e non assegnati escludono
+`Resolved` e `Closed`, i risolti nelle ultime 24 ore contano solo `Resolved` aggiornati
+nella finestra e gli asset dismessi non rientrano nei contatori. `inactiveDays` è
+validato tra 1 e 3650 (default 30); valori non validi restituiscono `400 Bad Request`.
 
 ### Audit trail
 
@@ -522,7 +529,9 @@ GET /api/audit?action=TicketStatusChanged&resourceType=Ticket&resourceId=<guid>
                 &toUtc=2026-12-31T23:59:59Z&page=1&pageSize=50
 ```
 
-`pageSize` è al massimo 100 (default 50). Non esistono endpoint per modificare o
+`pageSize` è al massimo 100 (default 50). I filtri sono combinabili e l'intervallo
+`fromUtc`/`toUtc` è inclusivo; una pagina oltre l'ultima restituisce una lista vuota e
+anche pagine estreme non causano overflow. Non esistono endpoint per modificare o
 cancellare eventi; il `DbContext` rifiuta anche update/delete degli stessi.
 
 ---
@@ -665,19 +674,23 @@ dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
 La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
-prodotto **116 test unitari + 100 test di integrazione** verdi, format pulito, smoke test
+prodotto **168 test unitari + 113 test di integrazione** verdi, format pulito, smoke test
 API locale con **22 controlli superati**, Worker `--run-once` e frontend verificati su
 login, ticket, asset, dashboard e audit, più smoke test manuale del ticket chiuso in sola
 lettura (API `400` per proprietario, Tecnico e Admin, dettaglio frontend senza form di
 commento o allegato) e dei flussi ticket/asset da browser con Tecnico e Admin sul nuovo
-elenco assegnatari asset.
+elenco assegnatari asset. Lo smoke test dei flussi modificati asset, dashboard e audit ha
+superato **47 controlli**: normalizzazione campi opzionali, duplicati tag/seriale,
+`PurchaseDate` futura, filtri/ricerca, assegnazione e transizioni, no-op senza audit,
+ruoli e `inactiveDays` dashboard, filtri combinati audit, pagina estrema senza overflow e
+assenza di testo libero nei metadati.
 
 La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono in
 [`docs/user-flow-verification.md`](docs/user-flow-verification.md): baseline con 61 test
 unitari + 41 di integrazione, aggiornata con la correzione dei commenti sui ticket chiusi
-(B-01), l'elenco dedicato degli assegnatari asset (B-02) e i nuovi test sui confini di
-autenticazione, ticket e allegati. La matrice registra anche i bug e i gap di copertura
-ancora aperti.
+(B-01), l'elenco dedicato degli assegnatari asset (B-02), i nuovi test sui confini di
+autenticazione, ticket e allegati e la copertura completa di asset, dashboard e audit. La
+matrice registra anche i bug e i gap di copertura ancora aperti.
 
 ### Test unitari
 
@@ -689,9 +702,10 @@ dotnet test ITHelpdesk.sln -c Release
 
 Copertura: regole di dominio (`Ticket`, `TicketAttachment`, `Asset`, `RefreshToken`,
 `AuditEvent`), validatori FluentValidation (inclusi i confini di registrazione, login,
-ticket e allegati), handler con storage fake, creazione degli eventi di audit,
-composizione del provider email e `MaintenanceRunner` con `IEmailService` fake. Nessun
-test apre connessioni SMTP o usa file system reale.
+ticket, allegati, asset, dashboard e audit), handler con storage fake o mock, transizioni
+asset e no-op senza audit, creazione degli eventi di audit, composizione del provider email
+e `MaintenanceRunner` con `IEmailService` fake. Nessun test apre connessioni SMTP o usa
+file system reale.
 Il progetto Web viene compilato dalla soluzione e dalla CI; in questo step non ha una
 suite automatizzata, ma è coperto dallo smoke test manuale di autenticazione, area ticket,
 inventario asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
@@ -701,8 +715,8 @@ riservate ad Admin e Tecnico.
 
 I test di integrazione usano PostgreSQL reale, applicano le migrazioni EF Core e
 verificano l'API HTTP completa: health check, autenticazione, visibilità per ruolo,
-ticket, asset, audit trail, autorizzazioni, paginazione, CORS e casi di errore. Non usano
-Docker, Testcontainers, InMemory o SQLite.
+ticket, asset, dashboard, audit trail, autorizzazioni, paginazione, CORS e casi di errore.
+Non usano Docker, Testcontainers, InMemory o SQLite.
 
 Il progetto è volutamente fuori da `ITHelpdesk.sln`, così la suite unitaria e la CI
 restano eseguibili senza un database locale. Il primo passo è creare un database
@@ -723,7 +737,7 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **116 test unitari + 100 test di integrazione**, tutti verdi.
+Stato attuale: **168 test unitari + 113 test di integrazione**, tutti verdi.
 
 ---
 

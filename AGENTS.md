@@ -412,10 +412,20 @@ Priorità: `Low`, `Medium`, `High`, `Critical`.
 ### Asset
 
 - `AssetTag` normalizzato in maiuscolo e unico; anche `SerialNumber` è unico.
+- I campi opzionali vuoti o composti da spazi (`Manufacturer`, `Model`, `SerialNumber`)
+  vengono normalizzati a `null`; i valori non vuoti sono trimmiati.
+- `CreateAssetCommandHandler` rifiuta con `DomainException` (`400 Bad Request`) asset tag o
+  seriali duplicati, senza aggiungere l'entità né registrare eventi di audit; gli indici
+  univoci PostgreSQL restano come protezione dalle race condition.
+- `PurchaseDate` è validata con `IDateTimeProvider` sulla data UTC odierna: oggi e le date
+  passate sono ammesse, le date future sono rifiutate con `400 Bad Request`.
 - Creazione tramite `Asset.Create(...)`, stato iniziale `Available`.
 - `AssignTo` imposta `Assigned` e la data di assegnazione.
 - `Unassign`, `MarkUnderRepair`, `MarkAvailable`, `Retire` gestiscono le transizioni.
 - Un asset `Retired` non può essere assegnato, riparato o reso disponibile.
+- `UpdateAssetStatusCommand` non accetta `Assigned` (si usa l'endpoint di assegnazione) e
+  registra `AssetStatusChanged` solo quando lo stato cambia; anche `Unassign` senza
+  assegnazione o su asset dismesso è un no-op senza eventi di audit.
 
 Stati: `Available`, `Assigned`, `UnderRepair`, `Retired`.
 Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
@@ -482,7 +492,10 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   vede tutti, il Tecnico solo i Tecnici, anche con filtro `role`.
 - `GET /api/audit` è riservato agli Admin, con filtri `action`, `resourceType`,
   `actorUserId`, `resourceId`, `fromUtc`, `toUtc` e paginazione `page`/`pageSize`
-  (default 50, massimo 100).
+  (default 50, massimo 100). Una pagina oltre l'ultima restituisce una lista vuota;
+  il calcolo dell'offset usa un intero a 64 bit per evitare overflow con `page` estremo.
+- `GET /api/dashboard/summary` è riservato ad Admin e Tecnico e accetta `inactiveDays`
+  tra 1 e 3650 (default 30); valori fuori intervallo restituiscono `400 Bad Request`.
 - `/health` è taggato `System`; in Development il redirect `/` → `/swagger` è escluso
   dalla documentazione. In Production l'API serve il frontend Blazor da `wwwroot` e usa
   `MapFallbackToFile("index.html")` per le route SPA; `/api/*` e `/health` hanno precedenza.
@@ -626,7 +639,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
 - I test email usano fake di `IEmailService` o verificano solo configurazione/composizione;
   non aprono connessioni SMTP reali.
-- Esegui sempre l'intera suite unitaria: attualmente 116 test, tutti verdi in Debug e Release.
+- Esegui sempre l'intera suite unitaria: attualmente 168 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -650,18 +663,25 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   cambi stato e allegati rifiutati con assenza di effetti collaterali e audit), upload/
   elenco/download degli allegati (tutte le estensioni/MIME ammesse, campioni rifiutati,
   file vuoto, 10 MB esatti, 10 MB + 1, ticket chiuso con cleanup, `attachmentId` di altro
-  ticket, file fisico mancante, autorizzazioni), audit trail (eventi, filtri, paginazione,
-  autorizzazioni, assenza di segreti e del nome file originale), CORS (origine frontend
-  ammessa e origine sconosciuta non ammessa), autorizzazione per ruolo e principali
-  errori HTTP. I test email sono unitari: la suite di integrazione usa il provider Console
-  e non invia email reali.
+  ticket, file fisico mancante, autorizzazioni), asset (creazione solo Admin, normalizzazione
+  dei campi opzionali, duplicati di tag/seriale con `400`, `PurchaseDate` odierna/futura,
+  filtri e ricerca, visibilità UtenteBase, assegnazione/rimozione Admin e Tecnico, utente
+  inesistente, transizioni consentite/rifiutate, `Assigned` vietato dall'endpoint di stato,
+  no-op senza audit), dashboard (ruoli, KPI, esclusione di `Resolved`/`Closed` dove
+  previsto, finestra 24 ore, soglia `inactiveDays` e validazione 1..3650), audit trail
+  (eventi, filtri combinati e intervallo date, pagina oltre l'ultima, pagina `int.MaxValue`
+  senza overflow, paginazione/date non valide `400`, autorizzazioni, assenza di segreti,
+  testo libero e nome file originale; metadati allegato con soli `attachmentId`,
+  `contentType`, `sizeBytes`), CORS (origine frontend ammessa e origine sconosciuta non
+  ammessa), autorizzazione per ruolo e principali errori HTTP. I test email sono unitari:
+  la suite di integrazione usa il provider Console e non invia email reali.
 - Comandi dedicati:
   `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
   e `dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`.
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **116 test unitari + 100 test di integrazione**, tutti verdi.
+- Stato attuale: **168 test unitari + 113 test di integrazione**, tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
   61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
   integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
@@ -671,8 +691,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   `docs/user-flow-verification.md`.
 - Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
   - il frontend non ha ancora test automatici né suite E2E;
-  - copertura API/Worker ancora incompleta su asset, dashboard, audit e casi limite del
-    Worker; autenticazione, ticket e allegati sono ora coperti sui confini;
+  - copertura API completa su autenticazione, ticket, allegati, asset, dashboard e audit;
+    restano da coprire i casi limite del Worker;
   - mancano la pagina pubblica `/register` e una gestione utenti Admin dedicata senza
     token.
   Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
@@ -688,6 +708,12 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   casi limite scoperti durante la copertura: la registrazione con email oltre 256
   caratteri non causa più `500` ma `400` di validazione (anche il login restituisce errori
   per campo) e i metadati audit dell'upload non includono più il nome file originale.
+  Nel commit `test(api): cover asset dashboard and audit workflows` è stata aggiunta la
+  copertura completa di asset, dashboard e audit. I fix applicativi separati sono:
+  `fix(assets): normalize blank optional fields`, `fix(assets): reject duplicate asset tags
+  and serial numbers`, `fix(assets): validate purchase date with application clock`,
+  `fix(dashboard): validate inactive days parameter` e `fix(audit): prevent pagination skip
+  overflow`. I vincoli univoci PostgreSQL su asset tag e seriale sono stati mantenuti.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
   frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
   inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni
