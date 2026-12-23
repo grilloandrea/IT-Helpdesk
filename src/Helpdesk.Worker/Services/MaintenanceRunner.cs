@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using Helpdesk.Application.Common.Interfaces;
 using Helpdesk.Application.Common.Models;
@@ -102,8 +103,15 @@ public sealed class MaintenanceRunner(
 
             foreach (var ticket in summary.OldestOpenTickets)
             {
+                var title = WebUtility.HtmlEncode(ticket.Title);
+                var priority = WebUtility.HtmlEncode(ticket.Priority.ToString());
+                var status = WebUtility.HtmlEncode(ticket.Status.ToString());
+                var assignedTo = ticket.AssignedToName is null
+                    ? "Non assegnato"
+                    : WebUtility.HtmlEncode(ticket.AssignedToName);
+
                 html.AppendLine(
-                    $"<tr><td>{ticket.Title}</td><td>{ticket.Priority}</td><td>{ticket.Status}</td><td>{ticket.CreatedAtUtc:dd/MM/yyyy}</td><td>{ticket.AssignedToName ?? "Non assegnato"}</td></tr>");
+                    $"<tr><td>{title}</td><td>{priority}</td><td>{status}</td><td>{ticket.CreatedAtUtc:dd/MM/yyyy}</td><td>{assignedTo}</td></tr>");
             }
 
             html.AppendLine("</table>");
