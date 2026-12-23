@@ -255,7 +255,7 @@ src/
 Dockerfile                               # build Render: API + Worker in-process + Blazor statico
 render.yaml                              # blueprint Render Free
 deploy/                                  # runbook Render/Neon e smoke test PowerShell
-docs/                                    # screenshot Swagger e frontend usate dal README
+docs/                                    # screenshot, matrice dei flussi utente e baseline
 .github/workflows/ci.yml                 # restore, build Release e test unitari
 .github/workflows/worker-heartbeat.yml   # risveglio giornaliero del Worker su Render free
 
@@ -632,9 +632,23 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
 - Stato attuale: **61 test unitari + 41 test di integrazione**, tutti verdi.
-  Verifica finale del 3 dicembre 2026: restore, build Release 0 errori/0 warning, entrambe
-  le suite, `dotnet format` pulito, smoke test API locale con 22 controlli, Worker
-  `--run-once` e frontend verificati.
+  Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, entrambe
+  le suite, `dotnet format` pulito su soluzione e progetto di integrazione, smoke test
+  API locale con 22 controlli, Worker `--run-once` (3 ticket inattivi chiusi e riepilogo
+  Console inviato) e smoke frontend dei ruoli demo Anonimo, UtenteBase, Tecnico e Admin.
+  La matrice completa per ruolo, endpoint, route, casi limite e copertura è in
+  `docs/user-flow-verification.md`.
+- Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
+  - un ticket `Closed` accetta ancora commenti via API (`Ticket.AddComment` non lo
+    rifiuta), anche se la UI li nasconde;
+  - il Tecnico può assegnare un asset a qualunque utente via API, ma in
+    `AssetDetail.razor` vede solo i Tecnici perché usa `GET /api/users`; serve un elenco
+    assegnatari dedicato senza riaprire la directory utenti;
+  - il frontend non ha ancora test automatici né suite E2E;
+  - copertura API/Worker incompleta su filtri, transizioni, duplicati asset, dashboard,
+    allegati ai limiti, audit e casi limite del Worker;
+  - mancano la pagina pubblica `/register` e una gestione utenti Admin dedicata senza
+    token.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
   frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
   inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni

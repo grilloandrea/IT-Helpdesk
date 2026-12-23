@@ -660,6 +660,12 @@ ha prodotto **61 test unitari + 41 test di integrazione** verdi, format pulito, 
 API locale con **22 controlli superati**, Worker `--run-once` e frontend verificati su
 login, ticket, asset, dashboard e audit.
 
+La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono in
+[`docs/user-flow-verification.md`](docs/user-flow-verification.md): build Release con
+0 errori e 0 warning, **61 test unitari + 41 test di integrazione** superati, format
+pulito, smoke test API locale **22/22**, Worker `--run-once` e smoke frontend dei tre
+ruoli. La matrice registra anche i bug e i gap di copertura ancora aperti.
+
 ### Test unitari
 
 I test unitari non richiedono database, rete o file system:
