@@ -119,19 +119,19 @@
                                 <label for="asset-assignee">Dipendente</label>
                                 <select id="asset-assignee" @bind="_assignmentSelection">
                                     <option value="">Seleziona un dipendente</option>
-                                    @foreach (var user in _users)
+                                    @foreach (var user in _assignees)
                                     {
                                         <option value="@user.Id">@user.FullName — @user.Email</option>
                                     }
                                 </select>
                                 <span class="form-hint">
-                                    L'assegnazione imposta lo stato su "Assegnato". L'elenco utenti
-                                    segue i permessi del tuo ruolo.
+                                    L'assegnazione imposta lo stato su "Assegnato". L'elenco
+                                    contiene tutti gli utenti assegnabili.
                                 </span>
-                                <InlineAlert Message="@_usersError" />
-                                @if (!string.IsNullOrWhiteSpace(_usersError))
+                                <InlineAlert Message="@_assigneesError" />
+                                @if (!string.IsNullOrWhiteSpace(_assigneesError))
                                 {
-                                    <button type="button" class="btn btn-ghost btn-small" @onclick="LoadUsersAsync">
+                                    <button type="button" class="btn btn-ghost btn-small" @onclick="LoadAssigneesAsync">
                                         Ricarica utenti
                                     </button>
                                 }
@@ -180,11 +180,11 @@
     public Guid Id { get; set; }
 
     private AssetRecord? _asset;
-    private IReadOnlyList<UserSummary> _users = Array.Empty<UserSummary>();
+    private IReadOnlyList<AssetAssignee> _assignees = Array.Empty<AssetAssignee>();
     private bool _loading = true;
     private bool _canManage;
     private string? _loadError;
-    private string? _usersError;
+    private string? _assigneesError;
 
     private string _assignmentSelection = string.Empty;
     private string _statusSelection = string.Empty;
@@ -210,13 +210,13 @@
             _canManage = state.User.IsInRole(AppRoles.Admin) || state.User.IsInRole(AppRoles.Technician);
 
             _asset = await Api.GetAssetAsync(Id);
-            _users = Array.Empty<UserSummary>();
-            _usersError = null;
+            _assignees = Array.Empty<AssetAssignee>();
+            _assigneesError = null;
             SyncFormState();
 
             if (_canManage && !IsRetired)
             {
-                await LoadUsersAsync();
+                await LoadAssigneesAsync();
             }
         }
         catch (ApiException exception) when (exception.IsUnauthorized)
@@ -233,20 +233,20 @@
         }
     }
 
-    private async Task LoadUsersAsync()
+    private async Task LoadAssigneesAsync()
     {
-        _usersError = null;
+        _assigneesError = null;
 
         try
         {
-            _users = await Api.GetUsersAsync();
+            _assignees = await Api.GetAssetAssigneesAsync();
         }
         catch (ApiException exception) when (exception.IsUnauthorized)
         {
         }
         catch (Exception exception) when (exception is ApiException or HttpRequestException or OperationCanceledException)
         {
-            _usersError = ApiErrorText.Describe(exception);
+            _assigneesError = ApiErrorText.Describe(exception);
         }
     }
 
@@ -293,7 +293,7 @@
             await Api.AssignAssetAsync(Id, userId);
             await RefreshAssetAsync();
 
-            var user = _users.FirstOrDefault(item => item.Id == userId);
+            var user = _assignees.FirstOrDefault(item => item.Id == userId);
             _successMessage = user is null
                 ? "Asset assegnato."
                 : $"Asset assegnato a {user.FullName}.";

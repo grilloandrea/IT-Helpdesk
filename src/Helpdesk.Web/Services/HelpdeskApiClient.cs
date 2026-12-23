@@ -179,6 +179,14 @@ public sealed class HelpdeskApiClient(
         return GetAsync<IReadOnlyList<UserSummary>>(path, cancellationToken);
     }
 
+    /// <summary>
+    /// Lists the minimal user data needed to assign an asset. Admins and
+    /// Technicians receive every user accepted by the assign command.
+    /// </summary>
+    public Task<IReadOnlyList<AssetAssignee>> GetAssetAssigneesAsync(
+        CancellationToken cancellationToken = default)
+        => GetAsync<IReadOnlyList<AssetAssignee>>("api/assets/assignees", cancellationToken);
+
     public Task<IReadOnlyList<AssetRecord>> GetAssetsAsync(
         AssetStatus? status,
         AssetCategory? category,

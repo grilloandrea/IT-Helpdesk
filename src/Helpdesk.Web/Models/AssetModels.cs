@@ -49,6 +49,8 @@ public sealed record CreateAssetRequest(
     string? SerialNumber,
     DateOnly? PurchaseDate);
 
+public sealed record AssetAssignee(Guid Id, string FullName, string Email);
+
 public sealed record AssignAssetRequest(Guid UserId);
 
 public sealed record UpdateAssetStatusRequest(AssetStatus Status);

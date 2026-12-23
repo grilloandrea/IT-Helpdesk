@@ -169,6 +169,10 @@ Content-Type: application/json
   "userId": "00000000-0000-0000-0000-000000000000"
 }
 
+### Elenco assegnatari asset (Admin o Tecnico)
+GET {{Helpdesk_Host}}/api/assets/assignees
+Authorization: Bearer {{TechToken}}
+
 ### Rimuovi l'assegnazione di un asset
 PUT {{Helpdesk_Host}}/api/assets/00000000-0000-0000-0000-000000000000/unassign
 Authorization: Bearer {{TechToken}}

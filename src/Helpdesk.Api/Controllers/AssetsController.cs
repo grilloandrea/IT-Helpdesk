@@ -3,6 +3,7 @@ using Helpdesk.Application.Assets.Commands.AssignAsset;
 using Helpdesk.Application.Assets.Commands.CreateAsset;
 using Helpdesk.Application.Assets.Commands.UnassignAsset;
 using Helpdesk.Application.Assets.Commands.UpdateAssetStatus;
+using Helpdesk.Application.Assets.Queries.GetAssetAssignees;
 using Helpdesk.Application.Assets.Queries.GetAssetById;
 using Helpdesk.Application.Assets.Queries.GetAssets;
 using Helpdesk.Domain.Constants;
@@ -29,6 +30,12 @@ public sealed class AssetsController(IMediator mediator) : ControllerBase
         => Ok(await mediator.Send(
             new GetAssetsQuery(status, category, assignedToMe, search),
             cancellationToken));
+
+    /// <summary>Elenca gli utenti assegnabili agli asset (Admin o Tecnico).</summary>
+    [HttpGet("assignees")]
+    [Authorize(Roles = $"{Roles.Admin},{Roles.Technician}")]
+    public async Task<IActionResult> GetAssignees(CancellationToken cancellationToken)
+        => Ok(await mediator.Send(new GetAssetAssigneesQuery(), cancellationToken));
 
     /// <summary>Dettaglio di un asset.</summary>
     [HttpGet("{id:guid}")]

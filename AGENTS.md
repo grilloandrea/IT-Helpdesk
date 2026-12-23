@@ -471,6 +471,10 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - Gli allegati usano `GET/POST /api/tickets/{id}/attachments` e
   `GET /api/tickets/{id}/attachments/{attachmentId}/download`; l'upload è
   `multipart/form-data` con limite di 10 MB.
+- `GET /api/assets/assignees` è riservato ad Admin e Tecnico, ricontrolla il ruolo
+  nell'handler e restituisce solo `id`, `fullName` ed `email` di tutti gli utenti che
+  `AssignAssetCommand` accetta. `GET /api/users` resta una directory separata: l'Admin
+  vede tutti, il Tecnico solo i Tecnici, anche con filtro `role`.
 - `GET /api/audit` è riservato agli Admin, con filtri `action`, `resourceType`,
   `actorUserId`, `resourceId`, `fromUtc`, `toUtc` e paginazione `page`/`pageSize`
   (default 50, massimo 100).
@@ -518,8 +522,10 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
 - Inventario asset con filtri server-side (`status`, `category`, `assignedToMe`, `search`),
   dettaglio, creazione Admin, assegnazione/rimozione e cambio stato per Admin/Tecnico.
   UtenteBase vede solo i propri asset e ha una vista di sola lettura; un asset dismesso è
-  di sola lettura anche per Admin/Tecnico. L'elenco utenti per l'assegnazione segue i
-  permessi dell'API (Admin tutti, Tecnico solo tecnici).
+  di sola lettura anche per Admin/Tecnico. Il form di assegnazione asset usa
+  `GET /api/assets/assignees` (Admin/Tecnico, tutti gli utenti assegnabili con dati
+  minimi); `TicketDetail` continua a usare `GET /api/users?role=Tecnico` e `Audit` la
+  directory `GET /api/users` per Admin.
 - Dashboard con i KPI restituiti da `GET /api/dashboard/summary` e la tabella dei ticket
   aperti più vecchi: nessun conteggio viene ricalcolato nel browser.
 - Audit con filtri per azione, tipo risorsa, attore, ID risorsa e intervallo date,
@@ -554,6 +560,7 @@ Autorizzazione:
 | Ticket | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
 | Allegati | Stesse regole dei ticket; download solo dopo `TicketAccess` |
 | Asset | Admin/Tecnico vedono tutto; `UtenteBase` solo i propri |
+| Assegnatari asset | `GET /api/assets/assignees` solo Admin/Tecnico, ruolo ricontrollato nell'handler; UtenteBase/anonimi esclusi |
 | Audit trail | Solo Admin, con paginazione e filtri |
 | Dashboard | Admin/Tecnico |
 | Creazione asset | Solo Admin |
@@ -614,7 +621,7 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - I test degli handler che usano storage devono usare fake/mock, mai il file system reale.
 - I test email usano fake di `IEmailService` o verificano solo configurazione/composizione;
   non aprono connessioni SMTP reali.
-- Esegui sempre l'intera suite unitaria: attualmente 65 test, tutti verdi in Debug e Release.
+- Esegui sempre l'intera suite unitaria: attualmente 67 test, tutti verdi in Debug e Release.
 - La CI esegue restore, build Release e test su push/PR verso `main`.
 
 ### Test di integrazione
@@ -627,20 +634,22 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - All'avvio la fixture ricrea lo schema `public`, applica le migrazioni e carica il seed demo.
 - I test API coprono health check, autenticazione, rotazione/scadenza/revoca dei refresh
   token, visibilità ticket/asset per ruolo, elenco utenti e filtro `role` per Admin/Tecnico,
-  flusso ticket, immutabilità dei ticket `Closed` (commenti rifiutati per proprietario,
-  Tecnico, Admin e altro UtenteBase, commento vuoto, lunghezza massima, ticket inesistente
-  e assenza di effetti collaterali), upload/elenco/download degli allegati, audit trail
-  (eventi, filtri, paginazione, autorizzazioni, assenza di segreti),
-  CORS (origine frontend ammessa e origine sconosciuta non ammessa), autorizzazione per
-  ruolo e principali errori HTTP. I test email sono unitari: la suite di integrazione usa
-  il provider Console e non invia email reali.
+  assegnatari asset (`GET /api/assets/assignees`: Tecnico trova e assegna un UtenteBase,
+  Admin, UtenteBase `403`, anonimo `401`, soli campi minimi), flusso ticket,
+  immutabilità dei ticket `Closed` (commenti rifiutati per proprietario, Tecnico, Admin e
+  altro UtenteBase, commento vuoto, lunghezza massima, ticket inesistente e assenza di
+  effetti collaterali), upload/elenco/download degli allegati, audit trail (eventi,
+  filtri, paginazione, autorizzazioni, assenza di segreti), CORS (origine frontend
+  ammessa e origine sconosciuta non ammessa), autorizzazione per ruolo e principali
+  errori HTTP. I test email sono unitari: la suite di integrazione usa il provider Console
+  e non invia email reali.
 - Comandi dedicati:
   `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
   e `dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`.
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **65 test unitari + 50 test di integrazione**, tutti verdi.
+- Stato attuale: **67 test unitari + 55 test di integrazione**, tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
   61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
   integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
@@ -649,9 +658,6 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   La matrice completa per ruolo, endpoint, route, casi limite e copertura è in
   `docs/user-flow-verification.md`.
 - Bug e gap aperti registrati nella baseline, da correggere negli step successivi:
-  - il Tecnico può assegnare un asset a qualunque utente via API, ma in
-    `AssetDetail.razor` vede solo i Tecnici perché usa `GET /api/users`; serve un elenco
-    assegnatari dedicato senza riaprire la directory utenti;
   - il frontend non ha ancora test automatici né suite E2E;
   - copertura API/Worker incompleta su filtri, transizioni, duplicati asset, dashboard,
     allegati ai limiti, audit e casi limite del Worker;
@@ -660,6 +666,10 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
   in `Ticket.AddComment`; i commenti sui ticket chiusi sono rifiutati con `400 Bad Request`
   senza modificare timestamp, commenti o audit.
+  Il bug B-02 (Tecnico senza UtenteBase nel dropdown asset) è stato corretto con
+  `GET /api/assets/assignees`, query CQRS `GetAssetAssigneesQuery` e DTO minimale; la
+  protezione di `GET /api/users` è rimasta invariata e `TicketDetail`/`Audit` usano ancora
+  i rispettivi endpoint.
 - La CI compila anche `Helpdesk.Web`; non esiste ancora una suite automatizzata del
   frontend, che è verificato con smoke test manuale di autenticazione, area Ticket,
   inventario Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni

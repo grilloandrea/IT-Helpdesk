@@ -37,6 +37,11 @@ public sealed class UsersEndpointTests(IntegrationTestHost host)
 
         Assert.NotEmpty(admins);
         Assert.All(admins, user => Assert.Contains(Roles.Admin, user.Roles));
+
+        var endUsers = await GetUsersAsync(client, "/api/users?role=UtenteBase", admin.Token);
+
+        Assert.NotEmpty(endUsers);
+        Assert.All(endUsers, user => Assert.Contains(Roles.EndUser, user.Roles));
     }
 
     [Fact]
@@ -48,6 +53,16 @@ public sealed class UsersEndpointTests(IntegrationTestHost host)
         var response = await client.SendJsonAsync(HttpMethod.Get, "/api/users", null, endUser.Token);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Users_Unauthenticated_ReturnsUnauthorized()
+    {
+        using var client = host.Factory.CreateClient();
+
+        var response = await client.GetAsync("/api/users");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     private static async Task<IReadOnlyList<UserDto>> GetUsersAsync(
