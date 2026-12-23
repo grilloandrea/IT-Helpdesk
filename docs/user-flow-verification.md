@@ -104,8 +104,17 @@ attese Playwright; trace e screenshot finiscono solo su fallimento in
 `tests/Helpdesk.E2ETests/artifacts` (ignorato). La suite è stata eseguita tre volte
 consecutive senza flakiness. Il fix separato `fix(api): expose attachment filename header
 to frontend` espone `Content-Disposition` via CORS: prima il download cross-origin perdeva
-il nome file originale e ricadeva su un nome generico. La CI esistente resta limitata a
-unitari e frontend; la suite E2E è opt-in e non viene eseguita dalla CI.
+il nome file originale e ricadeva su un nome generico.
+
+**Aggiornamento successivo (pipeline CI):** il workflow `.github/workflows/ci.yml` esegue
+automaticamente a ogni push/PR verso `main` quattro job separati: **Build & unit tests**
+(188 unitari + 105 bUnit), **Format check** (`ITHelpdesk.sln`, IntegrationTests ed
+E2ETests), **Integration tests (PostgreSQL 18)** (114 test con service container
+`postgres:18`, health check `pg_isready` e database `helpdesk_integration` con credenziali
+effimere del job) ed **E2E tests (Playwright)** (9 test con PostgreSQL 18 e Chromium;
+trace e screenshot caricati solo su fallimento e ripuliti da token e credenziali). La suite
+E2E resta fuori da `ITHelpdesk.sln` ma non è più solo opt-in: in CI è automatica. Non
+vengono eseguiti test live contro Render o Neon a ogni push.
 
 ## Esito della baseline
 
@@ -142,9 +151,15 @@ questo documento.
 | **A-U** | Test unitario automatico in `tests/Helpdesk.UnitTests` |
 | **A-W** | Test frontend automatico xUnit + bUnit in `tests/Helpdesk.WebTests` |
 | **A-I** | Test di integrazione automatico PostgreSQL in `tests/Helpdesk.IntegrationTests` |
-| **A-E** | Test E2E browser Playwright in `tests/Helpdesk.E2ETests` (opt-in) |
+| **A-E** | Test E2E browser Playwright in `tests/Helpdesk.E2ETests` (automatico in CI, opt-in in locale) |
 | **M** | Verificato manualmente in questa baseline (smoke API, Worker o browser) |
 | **—** | Copertura assente o non verificata in questa baseline |
+
+Le suite **A-U**, **A-W**, **A-I** e **A-E** sono automatiche in CI: la soluzione
+(`ITHelpdesk.sln`) copre unitari e bUnit nel job **Build & unit tests**, l'integrazione gira
+nel job **Integration tests (PostgreSQL 18)** e gli scenari browser nel job **E2E tests
+(Playwright)**; il job **Format check** verifica la formattazione di soluzione e progetti di
+test fuori soluzione.
 
 La copertura indica i casi **attualmente** verificati, non quelli desiderabili. I casi
 limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap rilevati".
@@ -301,7 +316,8 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
 - **Risolto anche per il browser:** il commit `test(e2e): cover role-based browser workflows`
   aggiunge la suite Playwright `tests/Helpdesk.E2ETests`, separata da `ITHelpdesk.sln`, con
   9 scenari end-to-end su anonimo, UtenteBase, Tecnico, Admin, logout, viewport mobile ed
-  errori API. La suite è opt-in e non viene eseguita dalla CI esistente.
+  errori API. La suite è eseguita automaticamente dalla CI nel job **E2E tests (Playwright)**
+  con PostgreSQL 18 come service container e Chromium; localmente resta opt-in.
 
 ### B-04 - Copertura API e Worker incompleta (priorità media) - PARZIALMENTE RISOLTO
 
@@ -358,8 +374,8 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   `refactor(worker): make run-once and loop execution testable`.
 - **Ancora aperti:** pagina pubblica `/register` e gestione utenti Admin dedicata (B-05),
   conferma esterna dei log Worker su Render. La suite E2E Playwright copre i flussi
-  browser principali ed è opt-in: non viene eseguita dalla CI esistente perché richiede
-  PostgreSQL locale, Chromium e avvio dei processi su porte effimere. Lo stato "una volta al
+  browser principali ed è eseguita automaticamente in CI nel job dedicato con PostgreSQL 18
+  e Chromium; localmente resta opt-in. Lo stato "una volta al
   giorno" del Worker è in memoria e quindi per processo: un restart può ripetere l'invio;
   la persistenza dello scheduler resta una scelta futura separata e non è stata introdotta
   alcuna tabella di stato Worker.
@@ -400,9 +416,11 @@ limite non coperti sono elencati nella colonna dedicata e ripresi in "Bug e gap 
   pubblico.
 
 I test frontend bUnit coprono automaticamente componenti, sessione, servizi e routing per
-ruolo; la suite E2E Playwright copre i flussi browser end-to-end in locale. I confini di
+ruolo; la suite E2E Playwright copre i flussi browser end-to-end. I confini di
 autenticazione, ticket, allegati, asset, dashboard, audit e Worker sono coperti dalle suite
 automatiche `Helpdesk.UnitTests`, `Helpdesk.WebTests`, `Helpdesk.IntegrationTests` e
-`Helpdesk.E2ETests`. La suite E2E non è eseguita dalla CI esistente. Lo smoke test locale
+`Helpdesk.E2ETests`, eseguite automaticamente dalla CI in job separati (unitari/bUnit,
+format, integrazione PostgreSQL 18, E2E Playwright); non vengono eseguiti test live contro
+Render o Neon a ogni push. Lo smoke test locale
 dello step asset, dashboard e audit ha verificato 47 controlli, oltre al Worker
 `--run-once` con la query dashboard validata.

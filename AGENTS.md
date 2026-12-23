@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + test E2E browser Playwright + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + test E2E browser Playwright + CI GitHub Actions con job separati per build/unitari, format, integrazione PostgreSQL 18 ed E2E Playwright.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -38,7 +38,7 @@ di business nei controller, niente dipendenze a pagamento.
 | Email | MailKit 4.* + provider Console predefinito |
 | Documentazione | Swashbuckle 7.* / Swagger UI |
 | Test | xUnit 2.9.3 + Moq 4.* + bUnit 2.15.2 + Microsoft.Playwright 1.66.1 |
-| CI | GitHub Actions, `ubuntu-latest`, .NET 10 |
+| CI | GitHub Actions, `ubuntu-latest`, .NET 10, service container PostgreSQL 18, Chromium Playwright |
 
 Vincoli:
 
@@ -100,9 +100,11 @@ Note:
 
 - La build deve restare a **0 errori e 0 warning**.
 - `migrations.sql` è ignorato da Git: non committarlo.
-- I test unitari, frontend e la CI usano `ITHelpdesk.sln`; i progetti di integrazione
-  ed E2E sono esclusi dalla soluzione proprio per non rendere la suite di base dipendente
-  da PostgreSQL o da un browser.
+- I test unitari e frontend usano `ITHelpdesk.sln`; i progetti di integrazione ed E2E
+  restano esclusi dalla soluzione proprio per non rendere `dotnet test ITHelpdesk.sln`
+  dipendente da PostgreSQL o da un browser. La CI li invoca esplicitamente in job dedicati
+  con service container PostgreSQL 18 e Chromium; non esegue test live contro Render o
+  Neon a ogni push.
 - La suite E2E avvia e ferma da sola API e frontend pubblicato su porte locali effimere,
   installa Chromium in `tests/Helpdesk.E2ETests/.playwright` (ignorato da Git) e usa solo
   un database locale con `integration` nel nome; non va mai eseguita contro Neon o Render.
@@ -268,7 +270,7 @@ Dockerfile                               # build Render: API + Worker in-process
 render.yaml                              # blueprint Render Free
 deploy/                                  # runbook Render/Neon e smoke test PowerShell
 docs/                                    # screenshot, matrice dei flussi utente e baseline
-.github/workflows/ci.yml                 # restore, build Release e test unitari
+.github/workflows/ci.yml                 # build/unitari, format, integrazione PostgreSQL 18 ed E2E Playwright
 .github/workflows/worker-heartbeat.yml   # risveglio giornaliero del Worker su Render free
 
 tests/Helpdesk.UnitTests/
@@ -287,14 +289,14 @@ tests/Helpdesk.WebTests/
 tests/Helpdesk.IntegrationTests/
 ├── Infrastructure/                      # factory, reset DB, helper HTTP
 ├── *EndpointTests.cs                    # test HTTP end-to-end (incluso audit)
-└── Helpdesk.IntegrationTests.csproj     # fuori da ITHelpdesk.sln (opt-in PostgreSQL)
+└── Helpdesk.IntegrationTests.csproj     # fuori da ITHelpdesk.sln (job CI dedicato PostgreSQL 18)
 
 tests/Helpdesk.E2ETests/
 ├── Infrastructure/                      # API client, server statico frontend, processi, DB, UI helper
 ├── *WorkflowTests.cs                    # scenari browser per ruolo, sessione, errori e mobile
 ├── E2EEnvironmentFixture.cs             # avvio/stop API+frontend, Chromium, cleanup
 ├── install-browsers.ps1                 # installazione ripetibile di Chromium
-└── Helpdesk.E2ETests.csproj             # fuori da ITHelpdesk.sln (opt-in Playwright)
+└── Helpdesk.E2ETests.csproj             # fuori da ITHelpdesk.sln (job CI dedicato Playwright)
 ```
 
 ---
@@ -685,6 +687,28 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 
 ## 12. Test
 
+### Automazione in CI e verifiche manuali
+
+- **Automatiche a ogni push/PR verso `main` (`.github/workflows/ci.yml`):**
+  - job **Build & unit tests**: restore, build Release di `ITHelpdesk.sln` con
+    `--warnaserror`, poi test della soluzione (**188 unitari + 105 frontend bUnit**);
+  - job **Format check**: `dotnet format --verify-no-changes` su `ITHelpdesk.sln`,
+    `Helpdesk.IntegrationTests.csproj` e `Helpdesk.E2ETests.csproj`;
+  - job **Integration tests (PostgreSQL 18)**: service container `postgres:18` con health
+    check `pg_isready`, database dedicato `helpdesk_integration`, credenziali effimere del
+    job e **114 test di integrazione**;
+  - job **E2E tests (Playwright)**: service container `postgres:18` con health check,
+    database `helpdesk_integration`, credenziali effimere del job, Chromium con dipendenze
+    di sistema e **9 test E2E**; trace e screenshot vengono caricati come artefatto solo in
+    caso di fallimento, dopo la rimozione di token e credenziali.
+- **Manuali / non eseguiti a ogni push:**
+  - smoke test live contro il deploy Render/Neon (`deploy/smoke-test.ps1`);
+  - conferma del ciclo Worker nei log Render (serve accesso al pannello o alle API Render);
+  - smoke test locale `--run-once` del Worker contro database reale;
+  - revisione visiva e rigenerazione degli screenshot;
+  - workflow separato `worker-heartbeat.yml`, eseguito solo su schedule o
+    `workflow_dispatch`.
+
 ### Test unitari
 
 - Framework: xUnit; Moq disponibile ma da usare solo quando serve davvero.
@@ -706,7 +730,10 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   al ciclo successivo, encoding HTML di titolo e nome assegnatario, log senza segreti né
   contenuto utente, comportamento di `--run-once` e gestione dell'errore nel loop.
 - Esegui sempre l'intera suite unitaria: attualmente 188 test, tutti verdi in Debug e Release.
-- La CI esegue restore, build Release e test su push/PR verso `main`.
+- La CI esegue restore, build Release con `--warnaserror` e test di `ITHelpdesk.sln`
+  (188 unitari + 105 frontend bUnit) su push/PR verso `main` nel job **Build & unit tests**.
+  Il `--warnaserror` è applicato a `dotnet build`; il restore dopo l'aggiornamento di
+  `Microsoft.Bcl.Cryptography` alla 10.0.16 non produce più l'avviso NU1903.
 
 ### Test frontend (bUnit)
 
@@ -724,7 +751,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   ruolo, ticket `Closed` e asset `Retired`, note di risoluzione e form di assegnazione.
 - I test non duplicano le regole di dominio nel client e non richiedono browser, rete,
   database o file system. Esegui `dotnet test ITHelpdesk.sln -c Release`: la suite
-  comprende **188 test unitari + 105 test frontend bUnit**.
+  comprende **188 test unitari + 105 test frontend bUnit**. I test frontend sono automatici
+  in CI nel job **Build & unit tests** tramite `ITHelpdesk.sln`.
 
 ### Test di integrazione
 
@@ -766,6 +794,11 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
+- In CI gira automaticamente nel job **Integration tests (PostgreSQL 18)** con service
+  container `postgres:18`, health check `pg_isready`, database `helpdesk_integration` e
+  credenziali effimere del job; la connection string non punta a database esterni e non
+  contiene segreti reali. Il job **Format check** verifica anche la formattazione di questo
+  progetto.
 - Stato attuale: **188 test unitari + 105 test frontend bUnit + 114 test di integrazione +
   9 test E2E Playwright**, tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
@@ -782,8 +815,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
     l'invio e la persistenza dello scheduler resta una scelta futura separata;
   - il ciclo del Worker live su Render non è confermato nei log perché non c'è accesso al
     pannello o alle API Render;
-  - la suite E2E Playwright è opt-in e non viene eseguita dalla CI esistente: richiede
-    PostgreSQL locale, Chromium e avvio dei processi su porte effimere.
+  - la suite E2E Playwright resta fuori da `ITHelpdesk.sln` ed è automatica in CI nel job
+    dedicato; localmente resta opt-in e richiede PostgreSQL 18 e Chromium.
   Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
   in `Ticket.AddComment`; i commenti sui ticket chiusi sono rifiutati con `400 Bad Request`
   senza modificare timestamp, commenti o audit.
@@ -842,12 +875,12 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   separato `fix(api): expose attachment filename header to frontend` espone
   `Content-Disposition` via CORS, così il download cross-origin conserva il nome file
   originale; l'integrazione verifica l'header esposto.
-- La CI compila ed esegue anche `Helpdesk.WebTests` tramite `ITHelpdesk.sln`; lo smoke
-  browser manuale resta disponibile per controlli visuali, mentre i flussi browser
-  principali, le restrizioni per ruolo e le azioni riservate ad Admin e Tecnico sono
-  coperti dalla suite E2E Playwright opt-in. La CI esistente resta volutamente limitata ai
-  test unitari e frontend: l'esecuzione automatica di integrazione ed E2E richiede
-  PostgreSQL (e Chromium per E2E) e va trattata come job separato.
+- La CI compila ed esegue `Helpdesk.WebTests` tramite `ITHelpdesk.sln` nel job
+  **Build & unit tests**; lo smoke browser manuale resta disponibile per controlli
+  visuali, mentre i flussi browser principali, le restrizioni per ruolo e le azioni
+  riservate ad Admin e Tecnico sono coperti dalla suite E2E Playwright ed eseguiti
+  automaticamente nel job **E2E tests (Playwright)** con PostgreSQL 18 come service
+  container e Chromium. La CI non esegue test live contro Render o Neon.
 
 ### Test E2E (Playwright)
 
@@ -872,8 +905,17 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   `appsettings.json` temporaneo, avvia Chromium headless e infine ferma tutto, termina
   l'albero di processi e cancella la directory temporanea anche in caso di errore. Trace e
   screenshot finiscono solo su fallimento in `tests/Helpdesk.E2ETests/artifacts` (ignorato
-  da Git). I test usano contesti browser isolati, dati unici per esecuzione, selettori
-  accessibili (`GetByRole`, `GetByLabel`) e attese Playwright, senza sleep arbitrari.
+  da Git). Prima dell'upload l'archivio trace viene ripulito da token JWT, refresh token,
+  header `Authorization` e password note (`E2EArtifactSanitizer`), così gli artefatti non
+  contengono credenziali o dati sensibili. I test usano contesti browser isolati, dati
+  unici per esecuzione, selettori accessibili (`GetByRole`, `GetByLabel`) e attese
+  Playwright, senza sleep arbitrari.
+- In CI gira automaticamente nel job **E2E tests (Playwright)** con service container
+  `postgres:18`, health check `pg_isready`, database `helpdesk_integration`, credenziali
+  effimere del job e installazione di Chromium con `playwright.ps1 install --with-deps
+  chromium`; l'artefatto `e2e-failure-artifacts` viene caricato solo con `if: failure()`.
+  Il job **Format check** verifica anche la formattazione di questo progetto. La suite è
+  stata eseguita tre volte consecutive senza flakiness in locale; localmente resta opt-in.
 - Scenari coperti (9 test): anonimo con deep link e ritorno dopo login; UtenteBase che
   crea un ticket, commenta, carica/scarica un allegato verificandone nome e contenuto, non
   vede ticket altrui né azioni manageriali; Tecnico che assegna e risolve un ticket, usa la
@@ -1060,8 +1102,6 @@ Limiti da non nascondere:
 
 ## 20. Idee future (solo se richieste)
 
-- Esecuzione automatica dei test di integrazione e della suite E2E in CI con PostgreSQL e
-  Chromium.
 - Storage oggetti gratuito per allegati persistenti (R2/S3) e SMTP compatibile col piano free.
 
 Ogni voce va implementata come unità logica separata, con test e commit dedicato.

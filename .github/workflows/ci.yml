@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
@@ -13,7 +16,7 @@ env:
 
 jobs:
   build-and-test:
-    name: Build & test
+    name: Build & unit tests
     runs-on: ubuntu-latest
 
     steps:
@@ -31,7 +34,143 @@ jobs:
         run: dotnet restore ITHelpdesk.sln
 
       - name: Build
-        run: dotnet build ITHelpdesk.sln --configuration Release --no-restore
+        run: dotnet build ITHelpdesk.sln --configuration Release --no-restore --warnaserror
 
       - name: Test
         run: dotnet test ITHelpdesk.sln --configuration Release --no-build --logger "console;verbosity=normal"
+
+  format:
+    name: Format check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: Restore solution
+        run: dotnet restore ITHelpdesk.sln
+
+      - name: Restore integration and E2E test projects
+        run: |
+          dotnet restore tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj
+          dotnet restore tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj
+
+      - name: Check formatting (solution)
+        run: dotnet format ITHelpdesk.sln --verify-no-changes --no-restore
+
+      - name: Check formatting (integration tests)
+        run: dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes --no-restore
+
+      - name: Check formatting (E2E tests)
+        run: dotnet format tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj --verify-no-changes --no-restore
+
+  integration-tests:
+    name: Integration tests (PostgreSQL 18)
+    runs-on: ubuntu-latest
+    env:
+      HELPDESK_INTEGRATION_CONNECTION: "Host=localhost;Port=5432;Database=helpdesk_integration;Username=helpdesk_ci;Password=helpdesk_ci_ephemeral"
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: helpdesk_integration
+          POSTGRES_USER: helpdesk_ci
+          POSTGRES_PASSWORD: helpdesk_ci_ephemeral
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U helpdesk_ci -d helpdesk_integration"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: Verify PostgreSQL service
+        run: docker exec "${{ job.services.postgres.id }}" pg_isready -U helpdesk_ci -d helpdesk_integration
+
+      - name: Restore integration tests
+        run: dotnet restore tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj
+
+      - name: Build integration tests
+        run: dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --configuration Release --no-restore --warnaserror
+
+      - name: Test integration suite
+        run: dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --configuration Release --no-build --logger "console;verbosity=normal"
+
+  e2e-tests:
+    name: E2E tests (Playwright)
+    runs-on: ubuntu-latest
+    env:
+      HELPDESK_INTEGRATION_CONNECTION: "Host=localhost;Port=5432;Database=helpdesk_integration;Username=helpdesk_ci;Password=helpdesk_ci_ephemeral"
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: helpdesk_integration
+          POSTGRES_USER: helpdesk_ci
+          POSTGRES_PASSWORD: helpdesk_ci_ephemeral
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U helpdesk_ci -d helpdesk_integration"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+          cache: true
+          cache-dependency-path: '**/*.csproj'
+
+      - name: Verify PostgreSQL service
+        run: docker exec "${{ job.services.postgres.id }}" pg_isready -U helpdesk_ci -d helpdesk_integration
+
+      - name: Restore solution and E2E tests
+        run: |
+          dotnet restore ITHelpdesk.sln
+          dotnet restore tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj
+
+      - name: Build E2E tests
+        run: dotnet build tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj --configuration Release --no-restore --warnaserror
+
+      - name: Install Playwright Chromium
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/tests/Helpdesk.E2ETests/.playwright
+        run: pwsh tests/Helpdesk.E2ETests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+
+      - name: Test E2E suite
+        run: dotnet test tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj --configuration Release --no-build --logger "console;verbosity=normal"
+
+      - name: Upload E2E failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: e2e-failure-artifacts
+          path: tests/Helpdesk.E2ETests/artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
