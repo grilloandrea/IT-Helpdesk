@@ -29,6 +29,8 @@ public sealed class CloseInactiveTicketsCommandHandler(
     IDateTimeProvider clock)
     : IRequestHandler<CloseInactiveTicketsCommand, int>
 {
+    private const string AutomaticResolutionNotes = "Chiuso automaticamente dal sistema per inattività prolungata.";
+
     public async Task<int> Handle(CloseInactiveTicketsCommand request, CancellationToken cancellationToken)
     {
         var now = clock.UtcNow;
@@ -41,10 +43,14 @@ public sealed class CloseInactiveTicketsCommandHandler(
         foreach (var ticket in tickets)
         {
             var previousStatus = ticket.Status;
+            var resolutionNotes = string.IsNullOrWhiteSpace(ticket.ResolutionNotes)
+                ? AutomaticResolutionNotes
+                : null;
+
             ticket.ChangeStatus(
                 TicketStatus.Closed,
                 now,
-                "Chiuso automaticamente dal sistema per inattività prolungata.");
+                resolutionNotes);
 
             AuditTrail.Record(
                 dbContext,
