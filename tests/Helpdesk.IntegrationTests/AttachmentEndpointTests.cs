@@ -56,6 +56,39 @@ public sealed class AttachmentEndpointTests(IntegrationTestHost host)
     }
 
     [Fact]
+    public async Task Attachments_DownloadFromFrontendOrigin_ExposesContentDispositionHeader()
+    {
+        using var client = host.Factory.CreateClient();
+        var endUser = await client.RegisterAsync(NewEmail(), NewUserPassword);
+        var ticketId = await CreateTicketAsync(client, endUser.Token);
+        var upload = await UploadAsync(
+            client,
+            ticketId,
+            endUser.Token,
+            "nota.txt",
+            "text/plain",
+            Encoding.UTF8.GetBytes("Contenuto scaricato dal frontend."));
+        Assert.Equal(HttpStatusCode.Created, upload.StatusCode);
+        var attachmentId = (await upload.ReadAsync<CreatedResponse>()).Id;
+
+        using var downloadRequest = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"/api/tickets/{ticketId}/attachments/{attachmentId}/download");
+        downloadRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endUser.Token);
+        downloadRequest.Headers.Add("Origin", "http://localhost:5254");
+
+        using var download = await client.SendAsync(downloadRequest);
+
+        Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+        Assert.True(download.Headers.TryGetValues("Access-Control-Allow-Origin", out var origins));
+        Assert.Contains("http://localhost:5254", origins);
+        Assert.True(download.Headers.TryGetValues("Access-Control-Expose-Headers", out var exposedHeaders));
+        Assert.Contains(
+            exposedHeaders.SelectMany(value => value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
+            header => header.Equals("Content-Disposition", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task Attachments_TechnicianAndAdminCanAccessButOtherEndUserCannot()
     {
         using var client = host.Factory.CreateClient();

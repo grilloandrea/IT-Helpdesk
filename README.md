@@ -58,7 +58,8 @@ IT-Helpdesk/
 ├── tests/
 │   ├── Helpdesk.UnitTests/         # xUnit: dominio, validatori, handler, Worker
 │   ├── Helpdesk.WebTests/          # xUnit + bUnit: componenti Blazor e sessione
-│   └── Helpdesk.IntegrationTests/  # xUnit + PostgreSQL: API end-to-end
+│   ├── Helpdesk.IntegrationTests/  # xUnit + PostgreSQL: API end-to-end
+│   └── Helpdesk.E2ETests/          # Playwright: scenari browser per ruolo (opt-in)
 ├── ITHelpdesk.sln
 └── README.md
 ```
@@ -79,7 +80,7 @@ IT-Helpdesk/
 | Frontend | Blazor WebAssembly .NET 10 | Incluso nell'SDK, senza librerie UI a pagamento |
 | Email | MailKit (SMTP) + provider Console | Open source; Console è il default per sviluppo e test |
 | Documentazione API | Swashbuckle / Swagger UI | Open source |
-| Test | xUnit + Moq + bUnit | Open source |
+| Test | xUnit + Moq + bUnit + Microsoft.Playwright | Open source |
 | IDE | Visual Studio 2022 Community | Gratuito per uso individuale |
 
 > **Perché PostgreSQL e non SQLite/SQL Server Express?**
@@ -92,6 +93,7 @@ IT-Helpdesk/
 - .NET SDK 10 (o superiore)
 - PostgreSQL 18 in esecuzione su `localhost:5432`
 - `dotnet-ef` installato: `dotnet tool install --global dotnet-ef`
+- (Opzionale, solo per i test E2E) Chromium Playwright, installato con lo script dedicato
 - (Opzionale) Visual Studio 2022 / VS Code
 - Nessun Docker richiesto
 
@@ -311,7 +313,8 @@ Azioni disponibili:
 - assegnazione a un tecnico e cambio stato solo per Admin e Tecnico, con note di
   risoluzione richieste per passare a “Risolto” o “Chiuso”;
 - upload, elenco e download degli allegati: il limite è 10 MB e l'allowlist di estensioni
-  e content type resta quella dell'API;
+  e content type resta quella dell'API; la policy CORS espone `Content-Disposition`, quindi
+  anche con frontend e API su origini diverse il download conserva il nome file originale;
 - pulsanti, menu e form dipendono da ruolo e stato del ticket, ma il server resta
   l'autorità finale: ogni richiesta viene rivalidata e una chiamata diretta non
   autorizzata restituisce `403`.
@@ -685,29 +688,29 @@ dotnet format ITHelpdesk.sln --verify-no-changes
 ```
 
 La build deve restare a **0 errori e 0 warning**. La verifica del 23 dicembre 2026 ha
-prodotto **188 test unitari + 105 test frontend bUnit + 113 test di integrazione** verdi,
-format pulito, smoke test API locale con **22 controlli superati**, Worker `--run-once` e
-frontend verificati su login, ticket, asset, dashboard e audit, più smoke test manuale del
-ticket chiuso in sola lettura (API `400` per proprietario, Tecnico e Admin, dettaglio
-frontend senza form di commento o allegato) e dei flussi ticket/asset da browser con
-Tecnico e Admin sul nuovo elenco assegnatari asset. Lo smoke test dei flussi modificati
-asset, dashboard e audit ha superato **47 controlli**: normalizzazione campi opzionali,
-duplicati tag/seriale, `PurchaseDate` futura, filtri/ricerca, assegnazione e transizioni,
-no-op senza audit, ruoli e `inactiveDays` dashboard, filtri combinati audit, pagina estrema
-senza overflow e assenza di testo libero nei metadati. La copertura dei confini Worker
-verifica auto-close, cutoff, esclusione `Closed`, note automatiche preservate, audit di
-sistema, invio giornaliero, encoding HTML, retry su errore SMTP e comportamento di
-`--run-once`. Lo smoke browser manuale di questo step ha verificato redirect al login con
-`returnUrl`, login Admin, elenco ticket, dashboard, audit, inventario asset, profilo e
-logout.
+prodotto **188 test unitari + 105 test frontend bUnit + 114 test di integrazione +
+9 test E2E Playwright** verdi, format pulito, smoke test API locale con **22 controlli
+superati**, Worker `--run-once` e frontend verificati su login, ticket, asset, dashboard e
+audit, più smoke test manuale del ticket chiuso in sola lettura (API `400` per proprietario,
+Tecnico e Admin, dettaglio frontend senza form di commento o allegato) e dei flussi
+ticket/asset da browser con Tecnico e Admin sul nuovo elenco assegnatari asset. Lo smoke
+test dei flussi modificati asset, dashboard e audit ha superato **47 controlli**:
+normalizzazione campi opzionali, duplicati tag/seriale, `PurchaseDate` futura,
+filtri/ricerca, assegnazione e transizioni, no-op senza audit, ruoli e `inactiveDays`
+dashboard, filtri combinati audit, pagina estrema senza overflow e assenza di testo libero
+nei metadati. La copertura dei confini Worker verifica auto-close, cutoff, esclusione
+`Closed`, note automatiche preservate, audit di sistema, invio giornaliero, encoding HTML,
+retry su errore SMTP e comportamento di `--run-once`. La suite E2E Playwright copre i
+flussi browser per ruolo, deep link, logout, viewport mobile e stati di errore API; è stata
+eseguita tre volte consecutive senza flakiness.
 
 La matrice dei flussi per ruolo e la baseline misurata il 23 dicembre 2026 sono in
 [`docs/user-flow-verification.md`](docs/user-flow-verification.md): baseline con 61 test
 unitari + 41 di integrazione, aggiornata con la correzione dei commenti sui ticket chiusi
 (B-01), l'elenco dedicato degli assegnatari asset (B-02), i nuovi test sui confini di
 autenticazione, ticket e allegati, la copertura completa di asset, dashboard e audit, i
-confini del Worker e la copertura frontend con bUnit. La matrice registra anche i bug e i
-gap ancora aperti.
+confini del Worker, la copertura frontend con bUnit e la suite E2E Playwright. La matrice
+registra anche i bug e i gap ancora aperti.
 
 ### Test unitari
 
@@ -747,8 +750,61 @@ rete o database. Copre:
   rotazione della sessione.
 
 I test frontend usano i servizi reali con dipendenze fake e non duplicano le regole di
-dominio nel client. Il progetto Web viene compilato ed eseguito dalla soluzione e dalla CI;
-resta manuale lo smoke browser dei flussi principali.
+dominio nel client. Il progetto Web viene compilato ed eseguito dalla soluzione e dalla CI.
+I flussi browser end-to-end sono coperti dalla suite Playwright opt-in descritta sotto; lo
+smoke browser manuale resta disponibile per controlli visuali.
+
+### Test E2E (Playwright)
+
+La suite `tests/Helpdesk.E2ETests` usa **Microsoft.Playwright 1.66.1** ed è volutamente
+fuori da `ITHelpdesk.sln`: `dotnet test ITHelpdesk.sln` continua a non richiedere browser,
+API o PostgreSQL. Non usa Docker e non va eseguita contro Neon o Render.
+
+Prerequisiti:
+
+- PostgreSQL 18 locale;
+- variabile `HELPDESK_INTEGRATION_CONNECTION` con un database il cui nome contiene
+  `integration` (ad esempio `helpdesk_integration`); il codice rifiuta host non locali,
+  il database `helpdesk` e nomi senza `integration`;
+- Chromium Playwright, installato in modo ripetibile con:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/Helpdesk.E2ETests/install-browsers.ps1
+```
+
+La fixture pubblica API e frontend in una directory temporanea, sceglie due porte locali
+libere, ricrea lo schema del database di integrazione, avvia API e frontend pubblicato,
+lancia Chromium headless e ferma processi e directory temporanee anche in caso di errore.
+Il browser viene installato in `tests/Helpdesk.E2ETests/.playwright` (ignorato da Git); se
+manca, la fixture prova a installarlo automaticamente. Trace e screenshot vengono salvati
+solo su fallimento in `tests/Helpdesk.E2ETests/artifacts` (ignorato da Git).
+
+```powershell
+$env:HELPDESK_INTEGRATION_CONNECTION = "Host=localhost;Port=5432;Database=helpdesk_integration;Username=helpdesk_app;Password=ScegliUnaPasswordSicura!"
+dotnet build tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj -c Release
+dotnet test tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj -c Release
+dotnet format tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj --verify-no-changes
+```
+
+Scenari coperti (9 test, dati unici per esecuzione, selettori accessibili e attese
+Playwright senza sleep arbitrari):
+
+- anonimo: deep link a `/tickets`, redirect al login con `returnUrl` e ritorno alla pagina
+  richiesta dopo il login;
+- UtenteBase: creazione ticket, commento, upload/download di un allegato con verifica di
+  nome file e contenuto, visibilità limitata ai propri ticket e assenza di azioni o route
+  manageriali;
+- Tecnico: assegnazione e risoluzione di un ticket con note, dashboard con KPI e
+  aggiornamento, assegnazione di un asset a un UtenteBase tramite l'elenco dedicato;
+- Admin: creazione asset, consultazione/filtro/paginazione/reset dell'audit e controlli
+  riservati;
+- logout con cancellazione della sessione e blocco delle route protette;
+- viewport mobile con menu di navigazione;
+- stati di errore API (`ProblemDetails` e errore di rete) con recupero tramite “Riprova”.
+
+La suite è stata eseguita tre volte consecutive senza flakiness. La CI esistente resta
+limitata a unitari e frontend; l'esecuzione automatica di integrazione ed E2E richiede
+PostgreSQL (e Chromium per E2E) e va trattata come job separato.
 
 ### Test di integrazione
 
@@ -776,8 +832,8 @@ La suite ricrea lo schema `public` all'avvio, applica le migrazioni e carica il 
 Il codice rifiuta esplicitamente un database chiamato `helpdesk` o privo di `integration`
 nel nome, per evitare di cancellare dati di sviluppo.
 
-Stato attuale: **188 test unitari + 105 test frontend bUnit + 113 test di integrazione**,
-tutti verdi.
+Stato attuale: **188 test unitari + 105 test frontend bUnit + 114 test di integrazione +
+9 test E2E Playwright**, tutti verdi.
 
 ---
 
@@ -822,7 +878,8 @@ e il collegamento al ticket. La migrazione `AddAuditEvents` crea la tabella appe
 
 ## Prossimi passi (idee per il portfolio)
 
-- Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
+- Esecuzione automatica dei test di integrazione e della suite E2E in CI con PostgreSQL e
+  Chromium.
 - Storage oggetti gratuito per allegati persistenti e SMTP compatibile con il piano free.
 
 ---

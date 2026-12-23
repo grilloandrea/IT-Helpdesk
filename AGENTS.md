@@ -14,7 +14,7 @@ inventarne uno nuovo.
 - **Repository**: <https://github.com/grilloandrea/IT-Helpdesk> (licenza MIT).
 - **Obiettivo**: mostrare una Clean Architecture reale con CQRS, Identity/JWT, EF Core,
   PostgreSQL e un Worker Service, usando solo strumenti gratuiti.
-- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + CI GitHub Actions funzionanti.
+- **Stato**: API + Worker + refresh token con rotazione + allegati ai ticket + audit trail + invio email Console/SMTP + frontend Blazor WebAssembly con autenticazione, area Ticket, inventario Asset, dashboard KPI e audit trail + deploy Render/Neon attivo su <https://it-helpdesk-portfolio-2026.onrender.com> + test unitari + test frontend bUnit + test di integrazione PostgreSQL + test E2E browser Playwright + CI GitHub Actions funzionanti.
 - **Lingua**: documentazione e messaggi verso l'utente in **italiano**; identificatori,
   namespace e commenti XML in **inglese** (vedi §13).
 
@@ -37,7 +37,7 @@ di business nei controller, niente dipendenze a pagamento.
 | Sicurezza | ASP.NET Core Identity + JWT HS256 |
 | Email | MailKit 4.* + provider Console predefinito |
 | Documentazione | Swashbuckle 7.* / Swagger UI |
-| Test | xUnit 2.9.3 + Moq 4.* + bUnit 2.15.2 |
+| Test | xUnit 2.9.3 + Moq 4.* + bUnit 2.15.2 + Microsoft.Playwright 1.66.1 |
 | CI | GitHub Actions, `ubuntu-latest`, .NET 10 |
 
 Vincoli:
@@ -84,6 +84,12 @@ dotnet run --project src/Helpdesk.Worker -- --run-once
 dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release
 dotnet test tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release
 
+# Test E2E Playwright: progetto separato fuori da ITHelpdesk.sln, richiede
+# PostgreSQL locale (database con "integration" nel nome) e Chromium
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/Helpdesk.E2ETests/install-browsers.ps1
+$env:HELPDESK_INTEGRATION_CONNECTION = "Host=localhost;Port=5432;Database=helpdesk_integration;Username=helpdesk_app;Password=ScegliUnaPasswordSicura!"
+dotnet test tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj -c Release
+
 # Migrazioni EF Core
 dotnet ef migrations add NomeMigrazione --project src/Helpdesk.Infrastructure --output-dir Persistence/Migrations
 dotnet ef database update --project src/Helpdesk.Infrastructure
@@ -94,8 +100,12 @@ Note:
 
 - La build deve restare a **0 errori e 0 warning**.
 - `migrations.sql` è ignorato da Git: non committarlo.
-- I test unitari e la CI usano `ITHelpdesk.sln`; il progetto di integrazione è escluso
-  dalla soluzione proprio per non rendere la suite di base dipendente da PostgreSQL.
+- I test unitari, frontend e la CI usano `ITHelpdesk.sln`; i progetti di integrazione
+  ed E2E sono esclusi dalla soluzione proprio per non rendere la suite di base dipendente
+  da PostgreSQL o da un browser.
+- La suite E2E avvia e ferma da sola API e frontend pubblicato su porte locali effimere,
+  installa Chromium in `tests/Helpdesk.E2ETests/.playwright` (ignorato da Git) e usa solo
+  un database locale con `integration` nel nome; non va mai eseguita contro Neon o Render.
 - `dotnet format --verify-no-changes` deve uscire pulito prima di ogni commit.
 - Se `dotnet format` segnala solo `FINALNEWLINE`, correggi con
   `dotnet format whitespace ITHelpdesk.sln`.
@@ -177,6 +187,7 @@ Helpdesk.Web             → solo HTTP verso l'API; nessun riferimento a Domain/
 Helpdesk.UnitTests       → Domain + Application + Infrastructure + Worker (test del runner)
 Helpdesk.WebTests        → Web (test componenti bUnit e servizi con dipendenze fake)
 Helpdesk.IntegrationTests → Api (+ Application e Domain per i DTO usati nei test)
+Helpdesk.E2ETests        → solo HTTP e browser Playwright (progetto separato, fuori soluzione)
 ```
 
 Regole non negoziabili:
@@ -277,6 +288,13 @@ tests/Helpdesk.IntegrationTests/
 ├── Infrastructure/                      # factory, reset DB, helper HTTP
 ├── *EndpointTests.cs                    # test HTTP end-to-end (incluso audit)
 └── Helpdesk.IntegrationTests.csproj     # fuori da ITHelpdesk.sln (opt-in PostgreSQL)
+
+tests/Helpdesk.E2ETests/
+├── Infrastructure/                      # API client, server statico frontend, processi, DB, UI helper
+├── *WorkflowTests.cs                    # scenari browser per ruolo, sessione, errori e mobile
+├── E2EEnvironmentFixture.cs             # avvio/stop API+frontend, Chromium, cleanup
+├── install-browsers.ps1                 # installazione ripetibile di Chromium
+└── Helpdesk.E2ETests.csproj             # fuori da ITHelpdesk.sln (opt-in Playwright)
 ```
 
 ---
@@ -509,8 +527,10 @@ Categorie: `Laptop`, `Desktop`, `Monitor`, `Phone`, `Peripheral`, `Other`.
   `MapFallbackToFile("index.html")` per le route SPA; `/api/*` e `/health` hanno precedenza.
 - In Production la chiave JWT viene validata all'avvio: deve essere presente, lunga almeno
   32 caratteri e diversa dai valori di sviluppo.
-- La policy CORS `Frontend` usa `Cors:AllowedOrigins` e aggiunge automaticamente
-  `RENDER_EXTERNAL_URL` quando presente. Resta comunque ristretta alle origini configurate.
+- La policy CORS `Frontend` usa `Cors:AllowedOrigins`, aggiunge automaticamente
+  `RENDER_EXTERNAL_URL` quando presente e espone l'header `Content-Disposition` così il
+  frontend cross-origin conserva il nome originale nel download degli allegati. Resta
+  comunque ristretta alle origini configurate.
 - Dietro un reverse proxy va impostato `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` per
   mantenere schema e redirect corretti.
 - L'avviso "Failed to determine the https port for redirect" con il profilo `http` è noto e
@@ -736,8 +756,9 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   (eventi, filtri combinati e intervallo date, pagina oltre l'ultima, pagina `int.MaxValue`
   senza overflow, paginazione/date non valide `400`, autorizzazioni, assenza di segreti,
   testo libero e nome file originale; metadati allegato con soli `attachmentId`,
-  `contentType`, `sizeBytes`), CORS (origine frontend ammessa e origine sconosciuta non
-  ammessa), autorizzazione per ruolo e principali errori HTTP. I test email sono unitari:
+  `contentType`, `sizeBytes`), CORS (origine frontend ammessa, origine sconosciuta non
+  ammessa ed esposizione di `Content-Disposition` nel download), autorizzazione per ruolo e
+  principali errori HTTP. I test email sono unitari:
   la suite di integrazione usa il provider Console e non invia email reali.
 - Comandi dedicati:
   `dotnet build tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj -c Release`
@@ -745,8 +766,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
 - Esegui anche `dotnet format tests/Helpdesk.IntegrationTests/Helpdesk.IntegrationTests.csproj --verify-no-changes`.
 - Non aggiungere skip silenziosi: senza variabile o database la suite deve fallire con un
   messaggio azionabile.
-- Stato attuale: **188 test unitari + 105 test frontend bUnit + 113 test di integrazione**,
-  tutti verdi.
+- Stato attuale: **188 test unitari + 105 test frontend bUnit + 114 test di integrazione +
+  9 test E2E Playwright**, tutti verdi.
   Baseline del 23 dicembre 2026: restore, build Release 0 errori/0 warning, suite iniziale
   61 unitari + 41 integrazione, `dotnet format` pulito su soluzione e progetto di
   integrazione, smoke test API locale con 22 controlli, Worker `--run-once` (3 ticket
@@ -761,7 +782,8 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
     l'invio e la persistenza dello scheduler resta una scelta futura separata;
   - il ciclo del Worker live su Render non è confermato nei log perché non c'è accesso al
     pannello o alle API Render;
-  - non esiste ancora una suite E2E browser automatizzata: lo smoke browser resta manuale.
+  - la suite E2E Playwright è opt-in e non viene eseguita dalla CI esistente: richiede
+    PostgreSQL locale, Chromium e avvio dei processi su porte effimere.
   Il bug B-01 (commenti accettati sui ticket `Closed`) è stato corretto: l'invariante vive
   in `Ticket.AddComment`; i commenti sui ticket chiusi sono rifiutati con `400 Bad Request`
   senza modificare timestamp, commenti o audit.
@@ -803,13 +825,62 @@ attributi del controller: le query sono raggiungibili anche da altri entry point
   durante il refresh ora mostra un errore con retry invece di lasciare una pagina vuota;
   le richieste `401` concorrenti condividono un solo refresh e dopo un retry ancora `401`
   la sessione viene invalidata.
+  Nel commit `test(e2e): cover role-based browser workflows` è stata aggiunta la suite
+  browser `Helpdesk.E2ETests` con Microsoft.Playwright 1.66.1, volutamente fuori da
+  `ITHelpdesk.sln`: avvia e ferma API e frontend pubblicato su porte locali effimere,
+  ricrea il database PostgreSQL locale `helpdesk_integration` (rifiuta host non locali e
+  nomi senza `integration`), installa Chromium in `.playwright` (ignorato) e pulisce
+  processi e directory temporanee anche in caso di errore. Copre deep link anonimo e
+  ritorno dopo login; UtenteBase che crea ticket, commenta, carica/scarica un allegato e
+  non vede ticket altrui o azioni manageriali; Tecnico che assegna/risolve un ticket, usa
+  dashboard e assegna un asset a un UtenteBase; Admin che crea un asset, consulta/filtra/
+  pagina l'audit e verifica i controlli riservati; logout con blocco delle route protette;
+  viewport mobile; errore API con `ProblemDetails` e errore di rete con retry. I dati sono
+  unici per esecuzione, i selettori sono accessibili e le attese sono Playwright; trace e
+  screenshot vengono salvati solo su fallimento in `tests/Helpdesk.E2ETests/artifacts`
+  (ignorato). La suite è stata eseguita tre volte consecutive senza flakiness. Il fix
+  separato `fix(api): expose attachment filename header to frontend` espone
+  `Content-Disposition` via CORS, così il download cross-origin conserva il nome file
+  originale; l'integrazione verifica l'header esposto.
 - La CI compila ed esegue anche `Helpdesk.WebTests` tramite `ITHelpdesk.sln`; lo smoke
-  browser manuale verifica i flussi principali di autenticazione, area Ticket, inventario
-  Asset, dashboard e audit trail, incluse le restrizioni per ruolo e le azioni riservate
-  ad Admin e Tecnico. Non esiste ancora una suite E2E browser automatizzata.
-- La CI esistente resta volutamente limitata ai test unitari e frontend. L'esecuzione
-  automatica dei test di integrazione richiede un servizio PostgreSQL e va trattata come
-  job separato.
+  browser manuale resta disponibile per controlli visuali, mentre i flussi browser
+  principali, le restrizioni per ruolo e le azioni riservate ad Admin e Tecnico sono
+  coperti dalla suite E2E Playwright opt-in. La CI esistente resta volutamente limitata ai
+  test unitari e frontend: l'esecuzione automatica di integrazione ed E2E richiede
+  PostgreSQL (e Chromium per E2E) e va trattata come job separato.
+
+### Test E2E (Playwright)
+
+- Progetto separato `tests/Helpdesk.E2ETests`, volutamente fuori da `ITHelpdesk.sln`, così
+  `dotnet test ITHelpdesk.sln` non richiede browser, API o PostgreSQL.
+- Pacchetto gratuito `Microsoft.Playwright` 1.66.1, xUnit 2.9.3 e `Npgsql` 10.0.*; niente
+  Docker locale, niente servizi a pagamento, nessuna esecuzione contro Neon o Render.
+- Prerequisiti: PostgreSQL 18 locale e `HELPDESK_INTEGRATION_CONNECTION` impostata su un
+  database il cui nome contiene `integration` (ad esempio `helpdesk_integration`). Il
+  codice rifiuta host diversi da `localhost`/`127.0.0.1`/`::1`, il database `helpdesk` e
+  nomi senza `integration`. La fixture ricrea lo schema `public` all'avvio.
+- Comandi:
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/Helpdesk.E2ETests/install-browsers.ps1`
+    installa Chromium in `tests/Helpdesk.E2ETests/.playwright` (ignorato da Git); la fixture
+    esegue comunque l'installazione automatica se il browser manca.
+  - `dotnet build tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj -c Release`
+  - `dotnet test tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj -c Release`
+  - `dotnet format tests/Helpdesk.E2ETests/Helpdesk.E2ETests.csproj --verify-no-changes`
+- La fixture pubblica API e frontend in una directory temporanea, sceglie due porte libere
+  locali, avvia l'API con `Worker:Enabled=false`, `Attachments:StoragePath` temporaneo e
+  CORS sull'origine del frontend di test, serve il frontend pubblicato con Kestrel e
+  `appsettings.json` temporaneo, avvia Chromium headless e infine ferma tutto, termina
+  l'albero di processi e cancella la directory temporanea anche in caso di errore. Trace e
+  screenshot finiscono solo su fallimento in `tests/Helpdesk.E2ETests/artifacts` (ignorato
+  da Git). I test usano contesti browser isolati, dati unici per esecuzione, selettori
+  accessibili (`GetByRole`, `GetByLabel`) e attese Playwright, senza sleep arbitrari.
+- Scenari coperti (9 test): anonimo con deep link e ritorno dopo login; UtenteBase che
+  crea un ticket, commenta, carica/scarica un allegato verificandone nome e contenuto, non
+  vede ticket altrui né azioni manageriali; Tecnico che assegna e risolve un ticket, usa la
+  dashboard e assegna un asset a un UtenteBase; Admin che crea un asset, consulta/filtra/
+  pagina l'audit e verifica i controlli riservati; logout con successivo blocco delle route
+  protette; viewport mobile con menu e navigazione; errore API `ProblemDetails` e errore di
+  rete con recupero tramite retry.
 
 ---
 
@@ -989,7 +1060,8 @@ Limiti da non nascondere:
 
 ## 20. Idee future (solo se richieste)
 
-- Esecuzione automatica dei test di integrazione in CI con PostgreSQL.
+- Esecuzione automatica dei test di integrazione e della suite E2E in CI con PostgreSQL e
+  Chromium.
 - Storage oggetti gratuito per allegati persistenti (R2/S3) e SMTP compatibile col piano free.
 
 Ogni voce va implementata come unità logica separata, con test e commit dedicato.

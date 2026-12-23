@@ -47,3 +47,7 @@ migrations.sql
 
 # Local ticket attachment storage (configurable via Attachments:StoragePath)
 uploads/
+
+# Playwright browser cache and failure artifacts for the opt-in E2E suite
+tests/Helpdesk.E2ETests/.playwright/
+tests/Helpdesk.E2ETests/artifacts/
